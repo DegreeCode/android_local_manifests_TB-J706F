@@ -2,9 +2,19 @@
 <manifest>
   <!-- LineageOS 24.0, TB-J706F Wi-Fi, ROW S630601. See README.md for SHA-256 Git support. -->
   <remote name="degreecode-j706f" fetch="https://github.com/DegreeCode/" />
+  <!-- Keep the platform inputs in sync with the device source checks. -->
+  <extend-project name="LineageOS/android_art" path="art"
+                  upstream="refs/heads/lineage-24.0"
+                  revision="747707d6ce1c145f2249f120c692e0aeb2b8a257" />
+  <extend-project name="LineageOS/android_packages_modules_Connectivity" path="packages/modules/Connectivity"
+                  upstream="refs/heads/lineage-24.0"
+                  revision="7c04d866538e6f689823b769fb5c1e614ca0e295" />
+  <extend-project name="LineageOS/android_system_bpf" path="system/bpf"
+                  upstream="refs/heads/lineage-24.0"
+                  revision="1787201ef62581ee5532fdb1e5b0cbc3fb137dab" />
   <project path="device/lenovo/J706F" name="android_device_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
-           revision="ca1be43d8189d194e2a9927c21dcb932ef84a1f59f9d2c8d262b5d5a45dca574" />
+           revision="e277bbe75b85092b358638ac41c710f882bdfdcb606b7b167511cc6f3ec36c4d" />
   <project path="kernel/lenovo/sm6150" name="android_kernel_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
            revision="6388303936e19a3b9bb306b8c09ad2e853afea076f2322108c7382ca01351f43" />

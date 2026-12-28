@@ -13,8 +13,9 @@ PROJECTS = {
     "device/lenovo/J706F": ("device", "android_device_lenovo_TB-J706F", "next"),
     "kernel/lenovo/sm6150": ("kernel", "android_kernel_lenovo_TB-J706F", "next"),
 }
-BASE_PATHS = {"vendor/lineage", "tools/extract-utils", "packages/modules/Connectivity",
-              "system/bpf", "device/qcom/sepolicy_vndr/legacy-um", "hardware/qcom-caf/bootctrl"}
+PLATFORM = {"art", "packages/modules/Connectivity", "system/bpf"}
+BASE_PATHS = PLATFORM | {"vendor/lineage", "tools/extract-utils",
+                         "device/qcom/sepolicy_vndr/legacy-um", "hardware/qcom-caf/bootctrl"}
 BASE_PATHS.update("hardware/qcom-caf/sm8150/" + n for n in ("audio", "display", "media"))
 
 
@@ -34,6 +35,23 @@ def check_pair(source_root, device_revision, kernel_revision):
     row = read("kernel", kernel_revision, "scripts/tb-j706f/row.py")
     require(spec.get("row_py") == hashlib.sha256(row).hexdigest(),
             "ROW device tree builder differs from the device pin")
+
+
+def check_platform(base, local, pins):
+    """Resolve each local revision override against a unique base checkout."""
+    overrides = local.findall("extend-project")
+    require(set(pins) == PLATFORM and len(overrides) == len(PLATFORM)
+            and {p.get("path") for p in overrides} == PLATFORM, "Unexpected platform overrides")
+    for entry in overrides:
+        path = entry.get("path")
+        matches = [p for p in base.findall("project") if p.get("path", p.get("name")) == path]
+        require(len(matches) == 1 and matches[0].get("name") == entry.get("name"),
+                "Wrong base project for " + path)
+        revision = pins[path]
+        require(len(revision) == 40 and all(c in "0123456789abcdef" for c in revision)
+                and entry.get("revision") == revision
+                and entry.get("upstream") == "refs/heads/lineage-24.0",
+                "Platform pin mismatch for " + path)
 
 
 def validate(base, source_root):
@@ -63,7 +81,10 @@ def validate(base, source_root):
         require(resolved == rev, "Missing pinned commit " + path)
         revisions[folder] = rev
     check_pair(source_root, revisions["device"], revisions["kernel"])
-    print(f"Validated {len(paths)} base paths and {len(entries)} local projects")
+    pins = subprocess.check_output(["git", "-C", source_root / "device", "show",
+                                    revisions["device"] + ":tools/d5/platform-revisions.json"])
+    check_platform(base, root, json.loads(pins))
+    print(f"Validated {len(paths)} base paths, {len(entries)} local projects and {len(PLATFORM)} overrides")
     return entries
 
 
