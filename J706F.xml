@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <!-- LineageOS 24.0, TB-J706F Wi-Fi, ROW S630601. See README.md for SHA-256 Git support. -->
+  <remote name="degreecode-j706f" fetch="https://github.com/DegreeCode/" />
+  <project path="device/lenovo/J706F" name="android_device_lenovo_TB-J706F"
+           remote="degreecode-j706f" upstream="refs/heads/main"
+           revision="9d210ed2f41995302d54df41a6eaff029feabe429efa91c83bdc7466f62bd3c7" />
+  <project path="kernel/lenovo/sm6150" name="android_kernel_lenovo_TB-J706F"
+           remote="degreecode-j706f" upstream="refs/heads/next"
+           revision="62766fe6e05a3a7be9863af3fe8b10907804f83df1d7b8e2949feacf5f8eca4a" />
+  <!-- vendor/lenovo/J706F is generated from a local ROW dump by extract-files.py. -->
+</manifest>
