@@ -4,7 +4,7 @@
   <remote name="degreecode-j706f" fetch="https://github.com/DegreeCode/" />
   <project path="device/lenovo/J706F" name="android_device_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
-           revision="ed9b396263e03d99c9eea61ee5070ece4937fa1f1e313e23710c71cad6f0fa40" />
+           revision="610c5e05b38a55fade3294afb645f11e3b1001d71ab504ce492558947d1976ea" />
   <project path="kernel/lenovo/sm6150" name="android_kernel_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
            revision="6388303936e19a3b9bb306b8c09ad2e853afea076f2322108c7382ca01351f43" />
