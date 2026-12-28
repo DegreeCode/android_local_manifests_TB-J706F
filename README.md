@@ -18,7 +18,8 @@ Follow the [device tree README](https://github.com/DegreeCode/android_device_len
 ## Revanta kernel
 
 The kernel project is pinned to the signed tag `4.14.357.revanta.2026.12.25`
-by commit ID. The ROW device tree builds `4.14.357-revanta.2026.12.25`
+by commit ID. The device settings come from the .23 ROW build.
+The ROM targets `4.14.357-revanta.2026.12.25`
 with Clang 12, XZ ramdisk support and 44 matching signed modules. Build
 from the pinned sources. The standalone release and the ROM build use
 different kernel release strings and module signing certificates.
