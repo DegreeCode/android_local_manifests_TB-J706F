@@ -2,6 +2,7 @@
 """Validate the local manifest and export committed sources without touching worktrees."""
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import subprocess
 import tempfile
@@ -22,6 +23,19 @@ def require(test, message):
         raise SystemExit(message)
 
 
+def check_pair(source_root, device_revision, kernel_revision):
+    """Read both sides from Git objects, just as the export does."""
+    def read(folder, revision, path):
+        return subprocess.check_output(["git", "-C", source_root / folder,
+                                        "show", revision + ":" + path])
+
+    spec = json.loads(read("device", device_revision, "tools/d5/s630601.json"))
+    require(spec.get("revision") == kernel_revision, "Device and kernel revisions do not match")
+    row = read("kernel", kernel_revision, "scripts/tb-j706f/row.py")
+    require(spec.get("row_py") == hashlib.sha256(row).hexdigest(),
+            "ROW device tree builder differs from the device pin")
+
+
 def validate(base, source_root):
     root = ET.parse(HERE / "J706F.xml").getroot()
     remote = root.find("remote")
@@ -35,6 +49,7 @@ def validate(base, source_root):
     entries = root.findall("project")
     require(len(entries) == len(PROJECTS) and {p.get("path") for p in entries} == PROJECTS.keys(),
             "Unexpected project list")
+    revisions = {}
     for p in entries:
         path = p.get("path")
         folder, name, branch = PROJECTS[path]
@@ -46,6 +61,8 @@ def validate(base, source_root):
         resolved = subprocess.check_output(["git", "-C", repo, "rev-parse", "--verify",
                                             rev + "^{commit}"], text=True).strip()
         require(resolved == rev, "Missing pinned commit " + path)
+        revisions[folder] = rev
+    check_pair(source_root, revisions["device"], revisions["kernel"])
     print(f"Validated {len(paths)} base paths and {len(entries)} local projects")
     return entries
 

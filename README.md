@@ -14,3 +14,22 @@ repo sync -c -j8
 ```
 
 Follow the [device tree README](https://github.com/DegreeCode/android_device_lenovo_TB-J706F) to extract the S630601 ROW vendor files and build the images.
+
+## Revanta kernel
+
+The kernel project is pinned to the signed tag `4.14.357.revanta.2026.12.25`
+by commit ID. The ROW device tree builds `4.14.357-revanta.2026.12.25`
+with Clang 12, XZ ramdisk support and 44 matching signed modules. Build
+from the pinned sources. The standalone release and the ROM build use
+different kernel release strings and module signing certificates.
+
+To validate the pins offline, place the two Git repositories in sibling
+directories named `device` and `kernel` under the source root. Supply a
+flattened LineageOS manifest without the J706F projects. The export uses
+committed objects and checks the kernel revision and ROW builder against
+the device tree before creating the archives.
+
+```bash
+python3 -B prepare.py --source-root "$SOURCES" --base "$BASE_MANIFEST" --export "$EXPORT"
+(cd "$EXPORT" && sha256sum -c SHA256SUMS)
+```
