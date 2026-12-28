@@ -8,7 +8,7 @@ Run from a LineageOS 24.0 source root with Git and repo support for SHA-256 proj
 
 ```bash
 mkdir -p .repo/local_manifests
-curl -fsSL https://raw.githubusercontent.com/DegreeCode/android_local_manifests_TB-J706F/main/J706F.xml \
+curl -fsSL https://raw.githubusercontent.com/DegreeCode/android_local_manifests_TB-J706F/next/J706F.xml \
     -o .repo/local_manifests/J706F.xml
 repo sync -c -j8
 ```

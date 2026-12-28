@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 HERE = Path(__file__).resolve().parent
 PROJECTS = {
-    "device/lenovo/J706F": ("device", "android_device_lenovo_TB-J706F", "main"),
+    "device/lenovo/J706F": ("device", "android_device_lenovo_TB-J706F", "next"),
     "kernel/lenovo/sm6150": ("kernel", "android_kernel_lenovo_TB-J706F", "next"),
 }
 BASE_PATHS = {"vendor/lineage", "tools/extract-utils", "packages/modules/Connectivity",
