@@ -62,8 +62,8 @@ the images. Repeating the integration on the same source tree is safe.
 
 ## Offline verification and export
 
-The kernel is Revanta `4.14.357.revanta.2026.12.26`. The ROM uses Clang 12,
-XZ ramdisks and 44 signed modules built for `4.14.357-revanta.2026.12.26`.
+The kernel is Revanta `4.14.357.revanta.2026.12.27`. The ROM uses Clang 12,
+XZ ramdisks and 44 signed modules built for `4.14.357-revanta.2026.12.27`.
 
 Place the device and kernel Git repositories under `$SOURCES` in sibling
 directories named `device` and `kernel`. The required `--base` argument
