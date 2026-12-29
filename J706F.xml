@@ -14,9 +14,9 @@
                   revision="1787201ef62581ee5532fdb1e5b0cbc3fb137dab" />
   <project path="device/lenovo/J706F" name="android_device_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
-           revision="455cc9241f0c19d40d915ab07a90646084e61e4bfc187cfe04764d56305c4b5a" />
+           revision="1348d0e73214a307447ef7fca8dbc90723efb9cfef969921513d31b64f0623e4" />
   <project path="kernel/lenovo/sm6150" name="android_kernel_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
-           revision="6388303936e19a3b9bb306b8c09ad2e853afea076f2322108c7382ca01351f43" />
+           revision="8c1bb7628c312c204bd51ca6dde208ffb911febf6434dbb7d25d6e1f099d3208" />
   <!-- vendor/lenovo/J706F is generated from a local ROW dump by extract-files.py. -->
 </manifest>

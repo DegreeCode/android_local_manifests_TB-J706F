@@ -30,9 +30,9 @@ the images. The source integration accepts a second run on the same tree.
 
 ## Revanta kernel
 
-The kernel project is pinned to the signed tag `4.14.357.revanta.2026.12.25`
+The kernel project is pinned to the signed tag `4.14.357.revanta.2026.12.26`
 by commit ID.
-The ROM targets `4.14.357-revanta.2026.12.25`
+The ROM targets `4.14.357-revanta.2026.12.26`
 with Clang 12, XZ ramdisk support and 44 matching signed modules. Build
 from the pinned sources. The standalone release and the ROM build use
 different kernel release strings and module signing certificates.
