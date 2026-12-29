@@ -1,50 +1,125 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 # Lenovo TB-J706F local manifest
 
-[J706F.xml](J706F.xml) pins the Wi-Fi device tree, kernel, ART,
-Connectivity and system/bpf for LineageOS 24.0 (Android 17).
-The remaining platform projects follow the base manifest.
+[J706F.xml](J706F.xml) selects the Wi-Fi device tree, kernel, ART,
+Connectivity, system/bpf, CAF SM8150 display, CAF Boot Control and
+Lineage Recovery for LineageOS 24.0 (Android 17). The remaining platform
+projects follow the base manifest. Vendor files come from a local ROW dump.
 
 ## Sync
 
-Run from a LineageOS 24.0 source root with Git and repo support for SHA-256 projects.
+The device and kernel repositories use Git SHA-256. The platform uses
+SHA-1. For the split checkout below use Git 2.47.3 or newer, repo 2.54 or
+newer and Python 3.11 or newer. These are the baseline versions for this
+procedure. [repo 2.54 recognizes 40-character revision IDs](https://github.com/GerritCodeReview/git-repo/blob/v2.54/git_config.py#L43).
+Keep the two SHA-256 repositories under Git control. All three DegreeCode
+repositories must be accessible to the builder.
+
+Start in an empty Android root. Set `MANIFEST_DIR` to the absolute path
+of this local-manifests checkout outside that root. Keep the generated
+XML separate from the original. Do not install both in the same checkout.
 
 ```bash
+set -e
+git --version
+repo version
+repo init -u https://github.com/LineageOS/android.git -b lineage-24.0 --git-lfs
 mkdir -p .repo/local_manifests
-curl -fsSL https://raw.githubusercontent.com/DegreeCode/android_local_manifests_TB-J706F/next/J706F.xml \
-    -o .repo/local_manifests/J706F.xml
+python3 -B - "${MANIFEST_DIR:?}/J706F.xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+platform = ET.Element("manifest")
+platform.extend(root.findall("extend-project"))
+ET.ElementTree(platform).write(".repo/local_manifests/J706F-platform.xml")
+PY
 repo sync -c -j8
+python3 -B - "$MANIFEST_DIR/J706F.xml" <<'PY'
+import subprocess, sys
+import xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+for p in root.findall("project"):
+    path = p.get("path")
+    url = root.find("remote").get("fetch") + p.get("name") + ".git"
+    subprocess.run(["git", "clone", "--no-checkout", "-b", "next", url, path], check=True)
+    subprocess.run(["git", "-C", path, "checkout", "--detach", p.get("revision")], check=True)
+PY
 ```
 
-Sync selects the source revisions. Before lunch, apply the ART and
-Connectivity changes from the pinned kernel in the Android source root.
-The first command checks the inputs without making changes.
+On later updates regenerate the platform XML, sync the platform and
+check out the corresponding device and kernel commits in clean trees.
+Keep Git metadata for all eight checkouts. Before lunch, inspect and
+apply the platform changes from the Android root.
 
 ```bash
-python3 -IB device/lenovo/J706F/tools/d5/integrate_sources.py
-python3 -IB device/lenovo/J706F/tools/d5/integrate_sources.py --apply
+python3 -B "$MANIFEST_DIR/apply_platform.py"
+python3 -B "$MANIFEST_DIR/apply_platform.py" --apply
 ```
 
 Follow the [device build instructions](https://github.com/DegreeCode/android_device_lenovo_TB-J706F/blob/next/README.md)
 to extract the S630601 ROW vendor files, prepare the toolchain and check
-the images. The source integration accepts a second run on the same tree.
+the images. Repeating the integration on the same source tree is safe.
 
-## Revanta kernel
+## Offline verification and export
 
-The kernel project is pinned to the signed tag `4.14.357.revanta.2026.12.26`
-by commit ID.
-The ROM targets `4.14.357-revanta.2026.12.26`
-with Clang 12, XZ ramdisk support and 44 matching signed modules. Build
-from the pinned sources. The standalone release and the ROM build use
-different kernel release strings and module signing certificates.
+The kernel is Revanta `4.14.357.revanta.2026.12.26`. The ROM uses Clang 12,
+XZ ramdisks and 44 signed modules built for `4.14.357-revanta.2026.12.26`.
 
-To validate the pins offline, place the two Git repositories in sibling
-directories named `device` and `kernel` under the source root. Supply a
-flattened LineageOS manifest without the J706F projects. The export uses
-committed objects and checks the kernel revision, ROW builder and
-platform revisions against the device tree before creating the archives.
-The archives omit Git metadata. Use a synced checkout for the source check.
+Place the device and kernel Git repositories under `$SOURCES` in sibling
+directories named `device` and `kernel`. The required `--base` argument
+takes a flattened LineageOS manifest without the J706F projects. Generate it with
+`repo manifest -r -o "$BASE_MANIFEST"` after syncing the platform. The six
+resolved platform commits must match J706F.xml. Validation accepts a base
+with branch references before sync. Use a revision-locked base for export.
 
 ```bash
-python3 -B prepare.py --source-root "$SOURCES" --base "$BASE_MANIFEST" --export "$EXPORT"
+python3 -B "$MANIFEST_DIR/prepare.py" --source-root "$SOURCES" --base "$BASE_MANIFEST" --export "$EXPORT"
 (cd "$EXPORT" && sha256sum -c SHA256SUMS)
 ```
+
+Omit `--export` to validate only. Archives use committed Git objects and
+omit Git metadata. Source integration needs the synced checkouts.
+
+Maintain commit IDs only in `J706F.xml`. After changing a revision, verify
+the pinned pair and run the platform preflight against a synced checkout.
+The export reads committed files, so it excludes local device changes.
+
+## Local patches and fork preparation
+
+No forks are required for a local build. Run the two commands above from
+the Android root after syncing. The applied changes stay in the five
+working trees, so review their local diffs before the next sync. Recheck
+the sources after changing any pinned revision.
+
+The optional five-patch ZIP contains Git diffs, verification metadata
+and documentation. A normal build reads the source patches directly.
+Keep this archive separate from Android OTA packages.
+
+The current manifest uses upstream LineageOS commits. The pinned kernel
+supplies the ART and Connectivity patches under `scripts/tb-j706f/lineage24`.
+This repository supplies display, Boot Control and recovery patches in
+[patches/](patches/). Keep the kernel kit and kernel build configuration
+clean. The preflight uses a temporary Git index and object directory.
+`--apply` leaves the actual indexes untouched. If a later check fails,
+the tool reverses the changes made by that invocation.
+
+To prepare five standalone Git patches locally, use a new output directory
+outside the Android root. No GitHub repository or commit is created.
+
+```bash
+python3 -B "$MANIFEST_DIR/apply_platform.py" --root "$ANDROID_BUILD_TOP" --bundle "$BUNDLE"
+```
+
+`series.json` records each checkout path, base commit, patch hash and
+expected Git tree ID. In a disposable checkout of the corresponding base,
+use `git apply --check` and `git apply --index` with the named patch.
+Compare `git write-tree` with the recorded tree before creating a commit.
+The tree ID cannot be used as a manifest revision.
+
+If the five forks are published later, verify each branch tip against its
+expected tree. Replace each affected `extend-project` with a path-scoped
+`remove-project` and a `project` pointing to the fork's actual commit and
+upstream branch. Retain the base groups and other projects sharing the same
+repository name, particularly CAF display. Keep `system/bpf` on LineageOS.
+Update the split checkout generation and validation for the new projects
+and test a clean sync before retiring the local patch step.

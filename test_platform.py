@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Exercise Git preflight and rollback on disposable trees without commits."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from apply_platform import apply_all, git, plan
+
+
+class GitPatches(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name).resolve()
+        self.git("init", "-q", "--object-format=sha1")
+        self.source = self.repo / "source"
+        self.new = self.repo / "extra"
+        self.source.write_text("original\n")
+        self.git("add", "source")
+        self.base = self.git("write-tree").decode().strip()
+        self.diff = self.repo / "example.patch"
+        self.diff.write_text("""diff --git a/source b/source
+--- a/source
++++ b/source
+@@ -1 +1 @@
+-original
++updated
+diff --git a/extra b/extra
+new file mode 100644
+--- /dev/null
++++ b/extra
+@@ -0,0 +1 @@
++extra
+""")
+
+    def git(self, *args):
+        return git(self.repo, *args)
+
+    def check(self):
+        return plan(self.repo, [self.diff], self.base)
+
+    def test_dry_run_apply_replay_and_unrelated_staged_data(self):
+        (self.repo / "keep").write_text("local\n")
+        self.git("add", "keep")
+        index = self.git("write-tree")
+        change = self.check()
+        self.assertCountEqual(change.pending, ["source", "extra"])
+        self.assertEqual(self.source.read_text(), "original\n")
+        self.assertFalse(self.new.exists())
+        apply_all([change], lambda: None)
+        self.assertEqual(self.source.read_text(), "updated\n")
+        self.assertEqual(self.new.read_text(), "extra\n")
+        self.assertFalse(self.check().pending)
+        self.assertEqual(self.git("write-tree"), index)
+        self.assertEqual((self.repo / "keep").read_text(), "local\n")
+
+    def test_drift_and_symlinks_never_overwritten(self):
+        for contents in ("original\nlocal\n", "updated\nlocal\n"):
+            self.source.write_text(contents)
+            with self.assertRaisesRegex(SystemExit, "local changes"):
+                self.check()
+            self.assertEqual(self.source.read_text(), contents)
+        self.source.write_text("original\n")
+        self.new.symlink_to(self.source)
+        with self.assertRaisesRegex(SystemExit, "Unsupported path"):
+            self.check()
+
+    def test_partial_apply_restores_content_mode_and_index(self):
+        self.source.chmod(0o640)
+        change = self.check()
+        index = self.git("write-tree")
+
+        def interrupted():
+            self.source.write_text("updated\n")
+            self.source.chmod(0o644)
+            raise OSError("interrupted")
+
+        with patch.object(change, "apply", side_effect=interrupted), self.assertRaisesRegex(OSError, "interrupted"):
+            apply_all([change], lambda: None)
+        self.assertEqual(self.source.read_text(), "original\n")
+        self.assertEqual(self.source.stat().st_mode & 0o777, 0o640)
+        self.assertFalse(self.new.exists())
+        self.assertEqual(self.git("write-tree"), index)
+
+    def test_drift_after_preflight_preserves_local_edit(self):
+        change = self.check()
+        self.source.write_text("new local content\n")
+        with self.assertRaisesRegex(SystemExit, "Changed after preflight"):
+            apply_all([change], lambda: None)
+        self.assertEqual(self.source.read_text(), "new local content\n")
+        self.assertFalse(self.new.exists())
+
+    def test_rollback_reverts_only_this_invocation(self):
+        self.source.write_text("updated\n")
+        change = self.check()
+        self.assertEqual(list(change.pending), ["extra"])
+
+        def fail():
+            self.assertTrue(self.new.exists())
+            raise ValueError("postcheck")
+
+        with self.assertRaisesRegex(ValueError, "postcheck"):
+            apply_all([change], fail)
+        self.assertEqual(self.source.read_text(), "updated\n")
+        self.assertFalse(self.new.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

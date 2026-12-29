@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
 <manifest>
   <!-- LineageOS 24.0, TB-J706F Wi-Fi, ROW S630601. See README.md for SHA-256 Git support. -->
   <remote name="degreecode-j706f" fetch="https://github.com/DegreeCode/" />
@@ -12,9 +13,18 @@
   <extend-project name="LineageOS/android_system_bpf" path="system/bpf"
                   upstream="refs/heads/lineage-24.0"
                   revision="1787201ef62581ee5532fdb1e5b0cbc3fb137dab" />
+  <extend-project name="LineageOS/android_hardware_qcom_display" path="hardware/qcom-caf/sm8150/display"
+                  upstream="refs/heads/lineage-24.0-caf-sm8150"
+                  revision="85bf95a3ab2774ba3314a07fe43e09b34c0d074f" />
+  <extend-project name="LineageOS/android_hardware_qcom_bootctrl" path="hardware/qcom-caf/bootctrl"
+                  upstream="refs/heads/lineage-24.0-caf"
+                  revision="25092672e644459db328b43fd1c7c57cbff65c91" />
+  <extend-project name="LineageOS/android_bootable_recovery" path="bootable/recovery"
+                  upstream="refs/heads/lineage-24.0"
+                  revision="c0d862b4094df9890755dee23f05617d5bd37132" />
   <project path="device/lenovo/J706F" name="android_device_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
-           revision="1348d0e73214a307447ef7fca8dbc90723efb9cfef969921513d31b64f0623e4" />
+           revision="524a5a3a407421ac8a0d6cde98bb21b42343c3ced681fa32bf76686df3a32c42" />
   <project path="kernel/lenovo/sm6150" name="android_kernel_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
            revision="8c1bb7628c312c204bd51ca6dde208ffb911febf6434dbb7d25d6e1f099d3208" />

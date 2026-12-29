@@ -1,0 +1,26 @@
+diff --git a/install/wipe_data.cpp b/install/wipe_data.cpp
+index 6cce36c62b8ab6e848342a4f56b1a76333f0904b..b11bf565964a7259a86b55f888635619ee8edcd5 100644
+--- a/install/wipe_data.cpp
++++ b/install/wipe_data.cpp
+@@ -149,7 +149,7 @@ bool WipeData(Device* device, bool keep_memtag_mode, std::string_view data_fstyp
+       success &= EraseVolume(CACHE_ROOT, ui, data_fstype);
+     }
+     if (volume_for_mount_point(METADATA_ROOT) != nullptr) {
+-      success &= EraseVolume(METADATA_ROOT, ui, data_fstype);
++      success &= EraseVolume(METADATA_ROOT, ui, {});
+     }
+   }
+   if (keep_memtag_mode) {
+diff --git a/recovery_main.cpp b/recovery_main.cpp
+index 3dc4c4002b2ad17b99e9a146693741d1a6428979..e787f16ed811bee738f3f0ada671d3c86c778af1 100644
+--- a/recovery_main.cpp
++++ b/recovery_main.cpp
+@@ -201,6 +201,8 @@ static std::string load_locale_from_cache() {
+ }
+
+ static void copy_userdata_files() {
++  // Even a read-only mount can update F2FS checkpoints on this device.
++  if (android::base::GetProperty("ro.product.vendor.device", "") == "J706F") return;
+   android::base::SetLogger(android::base::StdioLogger);
+   if (ensure_path_mounted("/data") == 0) {
+     if (access(adb_keys_root, F_OK) != 0) {
