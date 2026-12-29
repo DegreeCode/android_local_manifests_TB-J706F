@@ -1,0 +1,65 @@
+diff --git a/sensors/common/default/2.X/multihal/HalProxyCallback.cpp b/sensors/common/default/2.X/multihal/HalProxyCallback.cpp
+index addefe8d09312d1e721a2bc60e981e9a925a0baa..894c21b50ce76638328b91bd70bb2fb568ef2e57 100644
+--- a/sensors/common/default/2.X/multihal/HalProxyCallback.cpp
++++ b/sensors/common/default/2.X/multihal/HalProxyCallback.cpp
+@@ -24,6 +24,52 @@ namespace sensors {
+ namespace V2_0 {
+ namespace implementation {
+
++// J706F uses a landscape display. The SSC reports +X with the long
++// camera edge up, so express its events in display coordinates (-Y,X,Z).
++static void mapJ706FEvent(V2_1::Event& event) {
++    using Type = V2_1::SensorType;
++    auto rotate = [](float& x, float& y) {
++        const float oldX = x;
++        x = -y;
++        y = oldX;
++    };
++    switch (event.sensorType) {
++        case Type::DEVICE_ORIENTATION:
++            if (event.u.scalar >= 0 && event.u.scalar <= 3) {
++                event.u.scalar = event.u.scalar == 0 ? 3 : event.u.scalar - 1;
++            }
++            break;
++        case Type::ACCELEROMETER:
++        case Type::GRAVITY:
++        case Type::LINEAR_ACCELERATION:
++        case Type::MAGNETIC_FIELD:
++        case Type::GYROSCOPE:
++            rotate(event.u.vec3.x, event.u.vec3.y);
++            break;
++        case Type::ACCELEROMETER_UNCALIBRATED:
++        case Type::MAGNETIC_FIELD_UNCALIBRATED:
++        case Type::GYROSCOPE_UNCALIBRATED:
++            rotate(event.u.uncal.x, event.u.uncal.y);
++            rotate(event.u.uncal.x_bias, event.u.uncal.y_bias);
++            break;
++        case Type::ROTATION_VECTOR:
++        case Type::GAME_ROTATION_VECTOR:
++        case Type::GEOMAGNETIC_ROTATION_VECTOR: {
++            // Device-to-world quaternion multiplied by inverse basis rotation.
++            constexpr float c = 0.70710678118f;
++            auto& q = event.u.data;
++            const float x = q[0], y = q[1], z = q[2], w = q[3];
++            q[0] = c * (x - y);
++            q[1] = c * (x + y);
++            q[2] = c * (z - w);
++            q[3] = c * (w + z);
++            break;
++        }
++        default:
++            break;
++    }
++}
++
+ static constexpr int32_t kBitsAfterSubHalIndex = 24;
+
+ /**
+@@ -72,6 +118,7 @@ std::vector<V2_1::Event> HalProxyCallbackBase::processEvents(const std::vector<V
+             event.u.dynamic.sensorHandle =
+                     setSubHalIndex(event.u.dynamic.sensorHandle, mSubHalIndex);
+         }
++        if (mSubHalIndex == 0) mapJ706FEvent(event);
+         eventsOut.push_back(event);
+         const V2_1::SensorInfo& sensor = mCallback->getSensorInfo(event.sensorHandle);
+         if ((sensor.flags & V1_0::SensorFlagBits::WAKE_UP) != 0) {

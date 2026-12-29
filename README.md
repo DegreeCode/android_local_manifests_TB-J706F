@@ -3,7 +3,7 @@
 
 [J706F.xml](J706F.xml) selects the Wi-Fi device tree, kernel, ART,
 Connectivity, system/bpf, frameworks/base, hardware/interfaces,
-CAF SM8150 display, CAF Boot Control and
+CAF SM8150 display, CAF Boot Control, QTI healthd-ext and
 Lineage Recovery for LineageOS 24.0 (Android 17). The remaining platform
 projects follow the base manifest. Vendor files come from a local ROW dump.
 
@@ -102,7 +102,11 @@ This repository supplies display, Boot Control, recovery, sensors and SettingsLi
 [patches/](patches/). The SettingsLib change moves the factory Wi-Fi address query
 off the About tablet UI thread while preserving the tap-to-reveal behavior.
 The sensors patch associates the HIDL 2.1 interface with the existing Multi-HAL
-service so init can handle requests from hwservicemanager.
+service so init can handle requests from hwservicemanager. The axes patch
+maps the SSC sensor frame to the landscape display. The brightness patch
+uses a linear control and spaces out drag feedback in SystemUI. The gauge
+patch selects the external fuel gauge for capacity reporting in Android.
+These patches are specific to this tablet.
 Keep the kernel kit and kernel build configuration
 clean. The preflight uses a temporary Git index and object directory.
 `--apply` leaves the actual indexes untouched. If a later check fails,

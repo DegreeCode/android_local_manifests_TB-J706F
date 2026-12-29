@@ -1,0 +1,60 @@
+diff --git a/packages/SystemUI/pods/brightness/src/main/domain/interactor/ScreenBrightnessInteractorImpl.kt b/packages/SystemUI/pods/brightness/src/main/domain/interactor/ScreenBrightnessInteractorImpl.kt
+index 3559ba14ed82822ddab0a19e9914570a41116a75..6ba5616fac29e1899087830f6c6f190e4b738b7a 100644
+--- a/packages/SystemUI/pods/brightness/src/main/domain/interactor/ScreenBrightnessInteractorImpl.kt
++++ b/packages/SystemUI/pods/brightness/src/main/domain/interactor/ScreenBrightnessInteractorImpl.kt
+@@ -30,6 +30,7 @@ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.SharingStarted
+ import kotlinx.coroutines.flow.StateFlow
++import kotlin.math.roundToInt
+ import kotlinx.coroutines.flow.combine
+ import kotlinx.coroutines.flow.stateIn
+
+@@ -94,12 +95,11 @@ constructor(
+
+     private suspend fun GammaBrightness.toLinearBrightness(): LinearBrightness {
+         val bounds = screenBrightnessRepository.getMinMaxLinearBrightness()
++        // Map the slider to the same fraction of the usable panel range in both directions.
++        val fraction = (value - minGammaBrightness.value).toFloat() /
++            (maxGammaBrightness.value - minGammaBrightness.value)
+         return LinearBrightness(
+-            BrightnessUtils.convertGammaToLinearFloat(
+-                value,
+-                bounds.first.floatValue,
+-                bounds.second.floatValue,
+-            )
++            bounds.first.floatValue + fraction * (bounds.second.floatValue - bounds.first.floatValue)
+         )
+     }
+
+@@ -111,8 +111,12 @@ constructor(
+         min: LinearBrightness,
+         max: LinearBrightness,
+     ): GammaBrightness {
++        val span = max.floatValue - min.floatValue
++        if (span <= 0f || !floatValue.isFinite()) return minGammaBrightness
++        val fraction = ((floatValue - min.floatValue) / span).coerceIn(0f, 1f)
+         return GammaBrightness(
+-            BrightnessUtils.convertLinearToGammaFloat(floatValue, min.floatValue, max.floatValue)
++            minGammaBrightness.value +
++                (fraction * (maxGammaBrightness.value - minGammaBrightness.value)).roundToInt()
+         )
+     }
+
+diff --git a/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt b/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt
+index 9f143740c78a1a8ff4c49746262bd1814a4b0e7c..496f0a69a204ecce907e4699aac5dd14ede66b58 100644
+--- a/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt
++++ b/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt
+@@ -157,7 +157,11 @@ fun BrightnessSlider(
+                 floatValueRange,
+                 Orientation.Horizontal,
+                 SliderHapticFeedbackConfig(
+-                    maxVelocityToScale = 1f /* slider progress(from 0 to 1) per sec */
++                    // The board vibrator has no amplitude control. Limit repeated ticks.
++                    maxVelocityToScale = 1f,
++                    numberOfLowTicks = 1,
++                    deltaMillisForDragInterval = 250f,
++                    deltaProgressForDragThreshold = 0.25f,
+                 ),
+                 SeekableSliderTrackerConfig(),
+             )

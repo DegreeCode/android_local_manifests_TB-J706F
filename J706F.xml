@@ -28,9 +28,12 @@
   <extend-project name="LineageOS/android_bootable_recovery" path="bootable/recovery"
                   upstream="refs/heads/lineage-24.0"
                   revision="c0d862b4094df9890755dee23f05617d5bd37132" />
+  <extend-project name="LineageOS/android_vendor_qcom_opensource_healthd-ext" path="vendor/qcom/opensource/healthd-ext"
+                  upstream="refs/heads/lineage-24.0"
+                  revision="ce14ba6b64268846c0aea9d50ecd2db2d70ec843" />
   <project path="device/lenovo/J706F" name="android_device_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
-           revision="05aed2759cdb2fde024a4a50ce2b452620c6ec78694562237fa112efec9f14f0" />
+           revision="11cf5dcaff6823d9f663aa0f9c12923f81bf16caff8229cf11bce506c845cb98" />
   <project path="kernel/lenovo/sm6150" name="android_kernel_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
            revision="28cea830f05919cf6cb6cd2553f51bb9527026b197b25c598487f2cfb2daa454" />

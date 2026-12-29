@@ -1,0 +1,21 @@
+diff --git a/aidl/main.cpp b/aidl/main.cpp
+index cd61e8e982b9582d7161f51d73b8f3fa2258f3ef..6cc59801c58368181c98f5e679743a5934bd7410 100644
+--- a/aidl/main.cpp
++++ b/aidl/main.cpp
+@@ -143,6 +143,16 @@ int main(int argc, char** argv) {
+     auto config = std::make_unique<healthd_config>();
+     ::android::hardware::health::InitHealthdConfig(config.get());
+     qti_healthd_board_init(config.get());
++#ifndef __ANDROID_RECOVERY__
++    // The internal PMIC reports a different battery model. Use the same
++    // external gauge as charge_full, without changing charger control.
++    constexpr char design[] = "/sys/class/power_supply/bq27541-0/charge_full_design";
++    constexpr char remaining[] = "/sys/class/power_supply/bq27541-0/charge_now";
++    if (access(design, R_OK) == 0 && access(remaining, R_OK) == 0) {
++        config->batteryFullChargeDesignCapacityUahPath = android::String8(design);
++        config->batteryChargeCounterPath = android::String8(remaining);
++    }
++#endif
+     auto binder = ndk::SharedRefBase::make<Health>(gInstanceName, std::move(config));
+
+     if (argc >= 2 && argv[1] == gChargerArg) {

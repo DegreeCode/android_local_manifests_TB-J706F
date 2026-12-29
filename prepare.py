@@ -20,7 +20,7 @@ CAF_BRANCHES = {
     "hardware/qcom-caf/bootctrl": "lineage-24.0-caf",
 }
 PLATFORM = {"art", "packages/modules/Connectivity", "system/bpf",
-            "bootable/recovery", "frameworks/base", "hardware/interfaces", *CAF_BRANCHES}
+            "bootable/recovery", "frameworks/base", "hardware/interfaces", "vendor/qcom/opensource/healthd-ext", *CAF_BRANCHES}
 BASE_PATHS = PLATFORM | {"vendor/lineage", "tools/extract-utils",
                          "device/qcom/sepolicy_vndr/legacy-um"}
 BASE_PATHS.update("hardware/qcom-caf/sm8150/" + n for n in ("audio", "media"))

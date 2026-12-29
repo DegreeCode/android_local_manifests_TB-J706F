@@ -146,8 +146,9 @@ def main():
         "hardware/qcom-caf/sm8150/display": [HERE / "patches/display.patch"],
         "hardware/qcom-caf/bootctrl": [HERE / "patches/bootctrl.patch"],
         "bootable/recovery": [HERE / "patches/recovery.patch"],
-        "frameworks/base": [HERE / "patches/settingslib.patch"],
-        "hardware/interfaces": [HERE / "patches/sensors.patch"],
+        "frameworks/base": [HERE / "patches/settingslib.patch", HERE / "patches/brightness.patch"],
+        "hardware/interfaces": [HERE / "patches/sensors.patch", HERE / "patches/axes.patch"],
+        "vendor/qcom/opensource/healthd-ext": [HERE / "patches/gauge.patch"],
     }
     changes = {name: plan(root / name, files) for name, files in patches.items()}
     require(bool(changes["art"].pending) == bool(changes[CONN].pending),
