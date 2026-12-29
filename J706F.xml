@@ -14,7 +14,7 @@
                   revision="1787201ef62581ee5532fdb1e5b0cbc3fb137dab" />
   <project path="device/lenovo/J706F" name="android_device_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
-           revision="b6aca9b7ba4c5942c7266ad6179275b9630962b3c264bfba4ba5197e0d90a36f" />
+           revision="05d3ac1e7fd41569c2565f1bdc9208f0c7441cdb53feb54f1a0b331dfc0698a2" />
   <project path="kernel/lenovo/sm6150" name="android_kernel_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
            revision="6388303936e19a3b9bb306b8c09ad2e853afea076f2322108c7382ca01351f43" />
