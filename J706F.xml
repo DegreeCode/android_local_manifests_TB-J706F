@@ -19,12 +19,18 @@
   <extend-project name="LineageOS/android_hardware_qcom_bootctrl" path="hardware/qcom-caf/bootctrl"
                   upstream="refs/heads/lineage-24.0-caf"
                   revision="25092672e644459db328b43fd1c7c57cbff65c91" />
+  <extend-project name="LineageOS/android_frameworks_base" path="frameworks/base"
+                  upstream="refs/heads/lineage-24.0"
+                  revision="a13cf5bff16adc794aabde96c1855f2851fcbd4f" />
+  <extend-project name="LineageOS/android_hardware_interfaces" path="hardware/interfaces"
+                  upstream="refs/heads/lineage-24.0"
+                  revision="a0221f11248a924532444fc7de85d41998b9fe1e" />
   <extend-project name="LineageOS/android_bootable_recovery" path="bootable/recovery"
                   upstream="refs/heads/lineage-24.0"
                   revision="c0d862b4094df9890755dee23f05617d5bd37132" />
   <project path="device/lenovo/J706F" name="android_device_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
-           revision="32ece32b08ed57c91c42d298d26183eaa6a1374f877e99564fed5d8462b6016a" />
+           revision="05aed2759cdb2fde024a4a50ce2b452620c6ec78694562237fa112efec9f14f0" />
   <project path="kernel/lenovo/sm6150" name="android_kernel_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
            revision="28cea830f05919cf6cb6cd2553f51bb9527026b197b25c598487f2cfb2daa454" />

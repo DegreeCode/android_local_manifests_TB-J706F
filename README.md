@@ -2,7 +2,8 @@
 # Lenovo TB-J706F local manifest
 
 [J706F.xml](J706F.xml) selects the Wi-Fi device tree, kernel, ART,
-Connectivity, system/bpf, CAF SM8150 display, CAF Boot Control and
+Connectivity, system/bpf, frameworks/base, hardware/interfaces,
+CAF SM8150 display, CAF Boot Control and
 Lineage Recovery for LineageOS 24.0 (Android 17). The remaining platform
 projects follow the base manifest. Vendor files come from a local ROW dump.
 
@@ -68,7 +69,7 @@ XZ ramdisks and 44 signed modules built for `4.14.357-revanta.2026.12.27`.
 Place the device and kernel Git repositories under `$SOURCES` in sibling
 directories named `device` and `kernel`. The required `--base` argument
 takes a flattened LineageOS manifest without the J706F projects. Generate it with
-`repo manifest -r -o "$BASE_MANIFEST"` after syncing the platform. The six
+`repo manifest -r -o "$BASE_MANIFEST"` after syncing the platform. The eight
 resolved platform commits must match J706F.xml. Validation accepts a base
 with branch references before sync. Use a revision-locked base for export.
 
@@ -87,23 +88,27 @@ The export reads committed files, so it excludes local device changes.
 ## Local patches and fork preparation
 
 No forks are required for a local build. Run the two commands above from
-the Android root after syncing. The applied changes stay in the five
+the Android root after syncing. The applied changes stay in the affected
 working trees, so review their local diffs before the next sync. Recheck
 the sources after changing any pinned revision.
 
-The optional five-patch ZIP contains Git diffs, verification metadata
+An optional patch bundle contains Git diffs, verification metadata
 and documentation. A normal build reads the source patches directly.
 Keep this archive separate from Android OTA packages.
 
 The current manifest uses upstream LineageOS commits. The pinned kernel
 supplies the ART and Connectivity patches under `scripts/tb-j706f/lineage24`.
-This repository supplies display, Boot Control and recovery patches in
-[patches/](patches/). Keep the kernel kit and kernel build configuration
+This repository supplies display, Boot Control, recovery, sensors and SettingsLib patches in
+[patches/](patches/). The SettingsLib change moves the factory Wi-Fi address query
+off the About tablet UI thread while preserving the tap-to-reveal behavior.
+The sensors patch associates the HIDL 2.1 interface with the existing Multi-HAL
+service so init can handle requests from hwservicemanager.
+Keep the kernel kit and kernel build configuration
 clean. The preflight uses a temporary Git index and object directory.
 `--apply` leaves the actual indexes untouched. If a later check fails,
 the tool reverses the changes made by that invocation.
 
-To prepare five standalone Git patches locally, use a new output directory
+To prepare standalone Git patches locally, use a new output directory
 outside the Android root. No GitHub repository or commit is created.
 
 ```bash
@@ -116,7 +121,7 @@ use `git apply --check` and `git apply --index` with the named patch.
 Compare `git write-tree` with the recorded tree before creating a commit.
 The tree ID cannot be used as a manifest revision.
 
-If the five forks are published later, verify each branch tip against its
+If the forks are published later, verify each branch tip against its
 expected tree. Replace each affected `extend-project` with a path-scoped
 `remove-project` and a `project` pointing to the fork's actual commit and
 upstream branch. Retain the base groups and other projects sharing the same

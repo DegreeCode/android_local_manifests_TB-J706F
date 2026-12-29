@@ -1,0 +1,12 @@
+diff --git a/sensors/2.1/multihal/android.hardware.sensors@2.1-service-multihal.rc b/sensors/2.1/multihal/android.hardware.sensors@2.1-service-multihal.rc
+index deea16e4d3b333aa68877d0a096d9b781b7585b1..95d729cc4e47b463a256e1a48549e1b2cb91171f 100644
+--- a/sensors/2.1/multihal/android.hardware.sensors@2.1-service-multihal.rc
++++ b/sensors/2.1/multihal/android.hardware.sensors@2.1-service-multihal.rc
+@@ -1,5 +1,7 @@
+ service vendor.sensors-hal-2-1-multihal /vendor/bin/hw/android.hardware.sensors@2.1-service.multihal
+     class hal
++    interface android.hardware.sensors@2.0::ISensors default
++    interface android.hardware.sensors@2.1::ISensors default
+     user system
+     group system wakelock context_hub input
+     task_profiles ServiceCapacityLow

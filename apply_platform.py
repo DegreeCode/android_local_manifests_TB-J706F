@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Check or apply the five local Git patches for the J706F manifest."""
+"""Check or apply the local Git patches for the J706F manifest."""
 import argparse
 from dataclasses import dataclass
 import hashlib
@@ -119,7 +119,7 @@ def main():
     cli.add_argument("--root", type=Path, default=Path.cwd(), help="Android source root")
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true", help="apply pending changes after preflight")
-    mode.add_argument("--bundle", type=Path, help="write five standalone patches into a new directory")
+    mode.add_argument("--bundle", type=Path, help="write standalone patches into a new directory")
     args = cli.parse_args()
     root = args.root.resolve()
     xml = manifest()
@@ -146,6 +146,8 @@ def main():
         "hardware/qcom-caf/sm8150/display": [HERE / "patches/display.patch"],
         "hardware/qcom-caf/bootctrl": [HERE / "patches/bootctrl.patch"],
         "bootable/recovery": [HERE / "patches/recovery.patch"],
+        "frameworks/base": [HERE / "patches/settingslib.patch"],
+        "hardware/interfaces": [HERE / "patches/sensors.patch"],
     }
     changes = {name: plan(root / name, files) for name, files in patches.items()}
     require(bool(changes["art"].pending) == bool(changes[CONN].pending),

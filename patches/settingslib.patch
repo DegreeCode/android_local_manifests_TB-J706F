@@ -1,0 +1,249 @@
+diff --git a/packages/SettingsLib/src/com/android/settingslib/deviceinfo/AbstractWifiMacAddressPreferenceController.java b/packages/SettingsLib/src/com/android/settingslib/deviceinfo/AbstractWifiMacAddressPreferenceController.java
+index 7431e2d2af09c35f58a4c5c0ae3f97d01f686cda..1c521d09c70ca83efb1d1f98c08a007c070e9e3a 100644
+--- a/packages/SettingsLib/src/com/android/settingslib/deviceinfo/AbstractWifiMacAddressPreferenceController.java
++++ b/packages/SettingsLib/src/com/android/settingslib/deviceinfo/AbstractWifiMacAddressPreferenceController.java
+@@ -22,14 +22,20 @@ import android.net.ConnectivityManager;
+ import android.net.wifi.WifiInfo;
+ import android.net.wifi.WifiManager;
+ import android.text.TextUtils;
+
++import androidx.annotation.Nullable;
+ import androidx.annotation.VisibleForTesting;
+ import androidx.preference.Preference;
+ import androidx.preference.PreferenceScreen;
+
+ import com.android.settingslib.R;
+ import com.android.settingslib.core.lifecycle.Lifecycle;
++import com.android.settingslib.utils.ThreadUtils;
++
++import com.google.common.util.concurrent.FutureCallback;
++import com.google.common.util.concurrent.Futures;
++import com.google.common.util.concurrent.ListenableFuture;
+
+ /**
+  * Preference controller for WIFI MAC address
+  */
+@@ -50,8 +56,11 @@ public abstract class AbstractWifiMacAddressPreferenceController
+     };
+
+     private Preference mWifiMacAddress;
+     private final WifiManager mWifiManager;
++    @Nullable private ListenableFuture<String[]> mQueryInFlight;
++    private boolean mRefreshPending;
++    private boolean mStopped;
+
+     public AbstractWifiMacAddressPreferenceController(Context context, Lifecycle lifecycle) {
+         super(context, lifecycle);
+         mWifiManager = context.getSystemService(WifiManager.class);
+@@ -78,25 +87,79 @@ public abstract class AbstractWifiMacAddressPreferenceController
+     protected String[] getConnectivityIntents() {
+         return CONNECTIVITY_INTENTS;
+     }
+
++    @Override
++    public void onStop() {
++        mStopped = true;
++        mRefreshPending = false;
++        ListenableFuture<String[]> query = mQueryInFlight;
++        mQueryInFlight = null;
++        if (query != null) {
++            query.cancel(false);
++        }
++        super.onStop();
++    }
++
++    @Override
++    public void onStart() {
++        super.onStart();
++        if (mStopped) {
++            mStopped = false;
++            updateConnectivity();
++        }
++    }
++
+     @SuppressLint("HardwareIds")
+     @Override
+     protected void updateConnectivity() {
+-        if (mWifiManager == null || mWifiMacAddress == null) {
++        if (mWifiManager == null || mWifiMacAddress == null || mStopped) {
+             return;
+         }
+
+-        final String[] macAddresses = mWifiManager.getFactoryMacAddresses();
+-        String macAddress = null;
+-        if (macAddresses != null && macAddresses.length > 0) {
+-            macAddress = macAddresses[0];
++        if (mQueryInFlight != null) {
++            mRefreshPending = true;
++            return;
+         }
+
+-        if (TextUtils.isEmpty(macAddress) || macAddress.equals(WifiInfo.DEFAULT_MAC_ADDRESS)) {
++        // An uncached request can block on the Wi-Fi thread during HAL startup.
++        ListenableFuture<String[]> query = ThreadUtils.getBackgroundExecutor()
++                .submit(mWifiManager::getFactoryMacAddresses);
++        mQueryInFlight = query;
++        Futures.addCallback(query, new FutureCallback<>() {
++            @Override
++            public void onSuccess(@Nullable String[] addresses) {
++                finishQuery(query, addresses);
++            }
++
++            @Override
++            public void onFailure(Throwable t) {
++                finishQuery(query, null);
++            }
++        }, mContext.getMainExecutor());
++    }
++
++    private void finishQuery(ListenableFuture<String[]> query, @Nullable String[] addresses) {
++        // Cancellation can race with a result already queued on the main thread.
++        if (mQueryInFlight != query) {
++            return;
++        }
++        mQueryInFlight = null;
++        boolean refresh = mRefreshPending;
++        mRefreshPending = false;
++        if (mWifiMacAddress == null) {
++            return;
++        }
++        String address = addresses == null || addresses.length == 0 ? null : addresses[0];
++        if (TextUtils.isEmpty(address) || WifiInfo.DEFAULT_MAC_ADDRESS.equals(address)) {
++            mWifiMacAddress.setOnPreferenceClickListener(null);
+             mWifiMacAddress.setSummary(R.string.status_unavailable);
++            // Only retry a miss if connectivity changed during this request.
++            if (refresh) {
++                updateConnectivity();
++            }
+         } else {
+-            setMacSummary(mWifiMacAddress, macAddress);
++            setMacSummary(mWifiMacAddress, address);
+         }
+     }
+
+     protected void setMacSummary(Preference preference, String summary) {
+diff --git a/packages/SettingsLib/tests/robotests/src/com/android/settingslib/deviceinfo/WifiMacAddressPreferenceControllerTest.java b/packages/SettingsLib/tests/robotests/src/com/android/settingslib/deviceinfo/WifiMacAddressPreferenceControllerTest.java
+index 70ba415abde5167cda2aabe5d2269d091e66a322..16ad842b77fbe87a31beeb27776037a2165edb57 100644
+--- a/packages/SettingsLib/tests/robotests/src/com/android/settingslib/deviceinfo/WifiMacAddressPreferenceControllerTest.java
++++ b/packages/SettingsLib/tests/robotests/src/com/android/settingslib/deviceinfo/WifiMacAddressPreferenceControllerTest.java
+@@ -19,9 +19,11 @@ package com.android.settingslib.deviceinfo;
+ import static com.google.common.truth.Truth.assertThat;
+ import static com.google.common.truth.Truth.assertWithMessage;
+
+ import static org.mockito.Mockito.doReturn;
++import static org.mockito.Mockito.doThrow;
+ import static org.mockito.Mockito.spy;
++import static org.mockito.Mockito.verify;
+
+ import android.annotation.SuppressLint;
+ import android.content.Context;
+ import android.net.ConnectivityManager;
+@@ -43,8 +45,12 @@ import org.robolectric.RobolectricTestRunner;
+ import org.robolectric.RuntimeEnvironment;
+
+ import java.util.Arrays;
+ import java.util.List;
++import java.util.concurrent.BlockingQueue;
++import java.util.concurrent.Executor;
++import java.util.concurrent.LinkedBlockingQueue;
++import java.util.concurrent.TimeUnit;
+
+ @SuppressLint("HardwareIds")
+ @RunWith(RobolectricTestRunner.class)
+ public class WifiMacAddressPreferenceControllerTest {
+@@ -59,8 +65,9 @@ public class WifiMacAddressPreferenceControllerTest {
+
+     private AbstractWifiMacAddressPreferenceController mController;
+     private Context mContext;
+     private Preference mPreference;
++    private final BlockingQueue<Runnable> mCallbacks = new LinkedBlockingQueue<>();
+
+     private static final String TEST_MAC_ADDRESS = "00:11:22:33:44:55";
+
+     @Before
+@@ -68,8 +75,9 @@ public class WifiMacAddressPreferenceControllerTest {
+         MockitoAnnotations.initMocks(this);
+
+         mContext = spy(RuntimeEnvironment.application);
+         mPreference = new Preference(mContext);
++        doReturn((Executor) mCallbacks::add).when(mContext).getMainExecutor();
+
+         doReturn(mPreference).when(mScreen)
+                 .findPreference(AbstractWifiMacAddressPreferenceController.KEY_WIFI_MAC_ADDRESS);
+         doReturn(mWifiManager).when(mContext).getSystemService(WifiManager.class);
+@@ -90,21 +98,73 @@ public class WifiMacAddressPreferenceControllerTest {
+                 .that(mController.getConnectivityIntents())
+                 .asList().containsAtLeastElementsIn(expectedIntents);
+     }
+
++    private void finishQuery() throws InterruptedException {
++        Runnable callback = mCallbacks.poll(5, TimeUnit.SECONDS);
++        assertThat(callback).isNotNull();
++        callback.run();
++    }
++
++    @Test
++    public void updateConnectivity_failedQuery_recovers() throws InterruptedException {
++        doThrow(new SecurityException()).doReturn(new String[]{TEST_MAC_ADDRESS})
++                .when(mWifiManager).getFactoryMacAddresses();
++        mController.displayPreference(mScreen);
++        finishQuery();
++        assertThat(mPreference.getSummary())
++                .isEqualTo(mContext.getString(R.string.status_unavailable));
++        mController.updateConnectivity();
++        finishQuery();
++        assertThat(mPreference.getSummary()).isEqualTo(TEST_MAC_ADDRESS);
++    }
++
+     @Test
+-    public void updateConnectivity_null_setMacUnavailable() {
++    public void updateConnectivity_null_setMacUnavailable() throws InterruptedException {
+         doReturn(null).when(mWifiManager).getFactoryMacAddresses();
+         mController.displayPreference(mScreen);
++        finishQuery();
++        verify(mWifiManager).getFactoryMacAddresses();
+         assertThat(mPreference.getSummary())
+                 .isEqualTo(mContext.getString(R.string.status_unavailable));
+     }
+
+     @Test
+-    public void updateConnectivity_validMac_setValidMac() {
++    public void updateConnectivity_broadcastDuringMiss_retriesOnce() throws InterruptedException {
++        doReturn(null).doReturn(new String[]{TEST_MAC_ADDRESS})
++                .when(mWifiManager).getFactoryMacAddresses();
++        mController.displayPreference(mScreen);
++        mController.updateConnectivity();
++        mController.updateConnectivity();
++        finishQuery();
++        finishQuery();
++        assertThat(mPreference.getSummary()).isEqualTo(TEST_MAC_ADDRESS);
++    }
++
++    @Test
++    public void updateConnectivity_stopped_ignoresQueuedResult() throws InterruptedException {
++        doReturn(new String[]{TEST_MAC_ADDRESS}).when(mWifiManager).getFactoryMacAddresses();
++        mController.onStart();
++        mController.displayPreference(mScreen);
++        Runnable stale = mCallbacks.poll(5, TimeUnit.SECONDS);
++        assertThat(stale).isNotNull();
++        mController.onStop();
++        mController.onStart();
++        stale.run();
++        assertThat(mPreference.getSummary()).isNull();
++        finishQuery();
++        assertThat(mPreference.getSummary()).isEqualTo(TEST_MAC_ADDRESS);
++        mController.onStop();
++    }
++
++    @Test
++    public void updateConnectivity_validMac_setValidMac() throws InterruptedException {
+         final String[] macAddresses = new String[]{TEST_MAC_ADDRESS};
+         doReturn(macAddresses).when(mWifiManager).getFactoryMacAddresses();
+         mController.displayPreference(mScreen);
++        mController.updateConnectivity();
++        finishQuery();
++        verify(mWifiManager).getFactoryMacAddresses();
+         assertThat(mPreference.getSummary()).isEqualTo(TEST_MAC_ADDRESS);
+     }
+
+     private static class ConcreteWifiMacAddressPreferenceController

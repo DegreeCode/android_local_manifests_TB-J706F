@@ -2,6 +2,9 @@ Lenovo TB-J706F local manifest
 
 The manifest and preparation tools are licensed under Apache-2.0. See LICENSE.
 The recovery patch includes excerpts from Apache-2.0 Lineage Recovery sources.
+The sensors init patch includes excerpts from the Apache-2.0 AOSP Sensors Multi-HAL.
+The SettingsLib patch includes excerpts from AbstractWifiMacAddressPreferenceController.java.
+Copyright (C) 2017 The Android Open Source Project. Licensed under Apache-2.0.
 In a generated patch bundle, ART and Connectivity changes originate from
 the kernel lineage24 kit. Each file retains its upstream license terms.
 The CAF excerpts in patches/bootctrl.patch and patches/display.patch retain
