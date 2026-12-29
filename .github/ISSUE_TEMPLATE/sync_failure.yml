@@ -1,0 +1,44 @@
+name: Sync or patch failure
+description: Report a checkout, revision, patch or integration error.
+title: '[Sync] '
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |-
+        Check the [sync guide](https://github.com/DegreeCode/android_local_manifests_TB-J706F/blob/next/README.md) first. Keep access tokens and private remote URLs out of the report.
+        Share short, redacted excerpts only. Omit identifiers, personal paths, credentials, keys and proprietary files.
+  - type: input
+    id: versions
+    attributes:
+      label: Manifest and tool versions
+      description: Include the manifest commit, LineageOS branch and Git, repo and Python versions.
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Failing step
+      options:
+        - repo init or repo sync
+        - Device or kernel checkout
+        - prepare.py validation or export
+        - apply_platform.py preflight or patching
+        - Build with the pinned revisions
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: project
+    attributes:
+      label: Affected project and revisions
+      description: Give the project path, expected and actual revisions, and Git object format if known.
+  - type: textarea
+    id: failure
+    attributes:
+      label: Failing command and first error
+      description: Include the target and the first actionable error with a few surrounding lines. Replace local paths
+        and private URLs.
+    validations:
+      required: true
