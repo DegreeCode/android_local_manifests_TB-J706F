@@ -105,9 +105,10 @@ This repository supplies Bluetooth, audio, display, Boot Control, recovery, sens
 [patches/](patches/). The Bluetooth patch adds `RevantaRelay` debug events for
 SCO setup and teardown. It counts established links and distinguishes separate
 peers without logging their addresses or connection handles. It leaves packet
-routing unchanged. The audio patch applies the four-way quad-speaker
-rotation mixer paths (`speaker-reverse-default/90/180/270`) on orientation
-changes and speaker activation. The SettingsLib change moves the factory Wi-Fi address query
+routing unchanged. The audio patch programs the quad-speaker DSP
+`CH_BAL` balance controls directly for all four AOSP surface rotations on
+orientation changes and speaker activation, keeping ASPRX slot positions
+fixed and ADM channel swap disabled. The SettingsLib change moves the factory Wi-Fi address query
 off the About tablet UI thread while preserving the tap-to-reveal behavior.
 The sensors patch associates the HIDL 2.1 interface with the existing Multi-HAL
 service so init can handle requests from hwservicemanager. The axes patch

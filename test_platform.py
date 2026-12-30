@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise Git preflight and rollback on disposable trees without commits."""
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -196,6 +197,43 @@ class PatchFiles(unittest.TestCase):
             self.assertIn(line + "\n", text)
         self.assertTrue(text.endswith("\n"))
         self.assertNotIn("\\ No newline at end of file", text)
+
+
+class AudioPatch(unittest.TestCase):
+    def test_audio_patch_rotation_and_spkr_prot_hook(self):
+        patch_text = (prepare.HERE / "patches/audio.patch").read_text()
+        self.assertNotIn("speaker-reverse-", patch_text)
+        self.assertIn('"SPK%d DSP1X protection cd CH_BAL"', patch_text)
+        self.assertIn("mixer_get_ctl_by_name(adev->mixer, name)", patch_text)
+        self.assertIn("mixer_ctl_set_array(ctl, bal, sizeof(bal))", patch_text)
+        for pattern in (r"case 0:\s*\+?\s*default:\s*\+?\s*return 0x05;",
+                        r"case 90:\s*\+?\s*return 0x06;",
+                        r"case 180:\s*\+?\s*return 0x0A;",
+                        r"case 270:\s*\+?\s*return 0x09;"):
+            self.assertRegex(patch_text, pattern)
+
+        helper = patch_text[patch_text.index("static bool j706f_is_speaker_snd_device"):
+                            patch_text.index("static int s_j706f_rotation")]
+        used = set(re.findall(r"SND_DEVICE_OUT_[A-Z0-9_]+", helper))
+        self.assertEqual(used, {
+            "SND_DEVICE_OUT_SPEAKER", "SND_DEVICE_OUT_SPEAKER_SAFE",
+            "SND_DEVICE_OUT_SPEAKER_AND_BT_A2DP",
+            "SND_DEVICE_OUT_SPEAKER_SAFE_AND_BT_A2DP",
+        })
+
+        hook = patch_text.index("+    if (j706f_is_speaker_snd_device(snd_device))")
+        prot = patch_text.index("     if (platform_can_enable_spkr_prot_on_device(snd_device) &&")
+        self.assertLess(hook, prot)
+        self.assertIn("+        j706f_apply_speaker_rotation(adev);", patch_text[hook:prot])
+
+        self.assertIn("-        bool reverse_speakers = false;", patch_text)
+        self.assertIn("-            reverse_speakers = true;", patch_text)
+        self.assertIn("+            s_j706f_rotation = val;", patch_text)
+        self.assertIn("+            j706f_apply_speaker_rotation(adev);", patch_text)
+        self.assertIn("-                platform_check_and_set_swap_lr_channels(adev, reverse_speakers);", patch_text)
+        self.assertIn("+                platform_check_and_set_swap_lr_channels(adev, false);", patch_text)
+        added = "\n".join(line for line in patch_text.splitlines() if line.startswith("+"))
+        self.assertNotIn("reverse_speakers", added)
 
 
 if __name__ == "__main__":

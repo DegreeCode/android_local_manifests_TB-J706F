@@ -1,65 +1,99 @@
 diff --git a/hal/audio_hw.c b/hal/audio_hw.c
+index 9367e0b..bdb057e 100644
 --- a/hal/audio_hw.c
 +++ b/hal/audio_hw.c
-@@ -1346,6 +1346,39 @@
+@@ -1346,6 +1346,55 @@ int disable_audio_route(struct audio_device *adev,
      return 0;
  }
- 
-+static int s_j706f_rotation = 0;
-+
-+static const char *j706f_rotation_mixer_path(int rotation)
-+{
-+    switch (rotation) {
-+    case 90:
-+        return "speaker-reverse-90";
-+    case 180:
-+        return "speaker-reverse-180";
-+    case 270:
-+        return "speaker-reverse-270";
-+    case 0:
-+    default:
-+        return "speaker-reverse-default";
-+    }
-+}
-+
+
 +static bool j706f_is_speaker_snd_device(snd_device_t snd_device)
 +{
 +    return snd_device == SND_DEVICE_OUT_SPEAKER ||
-+           snd_device == SND_DEVICE_OUT_SPEAKER_REVERSE ||
-+           snd_device == SND_DEVICE_OUT_SPEAKER_PROTECTED ||
-+           snd_device == SND_DEVICE_OUT_SPEAKER_SAFE;
++           snd_device == SND_DEVICE_OUT_SPEAKER_SAFE ||
++           snd_device == SND_DEVICE_OUT_SPEAKER_AND_BT_A2DP ||
++           snd_device == SND_DEVICE_OUT_SPEAKER_SAFE_AND_BT_A2DP;
++}
++
++static int s_j706f_rotation = 0;
++
++static unsigned int j706f_rotation_right_mask(int rotation)
++{
++    switch (rotation) {
++    case 90:
++        return 0x06;
++    case 180:
++        return 0x0A;
++    case 270:
++        return 0x09;
++    case 0:
++    default:
++        return 0x05;
++    }
 +}
 +
 +static void j706f_apply_speaker_rotation(struct audio_device *adev)
 +{
-+    if (!adev || !adev->audio_route)
++    unsigned int right_mask = j706f_rotation_right_mask(s_j706f_rotation);
++    int i;
++
++    if (!adev || !adev->mixer)
 +        return;
-+    audio_route_apply_and_update_path(adev->audio_route,
-+                                      j706f_rotation_mixer_path(s_j706f_rotation));
++
++    for (i = 0; i < 4; i++) {
++        char name[64];
++        struct mixer_ctl *ctl;
++        uint8_t bal[4] = {0, (uint8_t)((right_mask & (1U << i)) ? 0x40 : 0), 0, 0};
++
++        snprintf(name, sizeof(name), "SPK%d DSP1X protection cd CH_BAL", i + 1);
++        ctl = mixer_get_ctl_by_name(adev->mixer, name);
++        if (!ctl) {
++            ALOGW("%s: missing %s", __func__, name);
++            continue;
++        }
++        if (mixer_ctl_set_array(ctl, bal, sizeof(bal)) < 0)
++            ALOGW("%s: failed to set %s", __func__, name);
++    }
 +}
 +
  int enable_snd_device(struct audio_device *adev,
                        snd_device_t snd_device)
  {
-@@ -1472,6 +1505,8 @@
-         }
-         audio_extn_dev_arbi_acquire(snd_device);
-         audio_route_apply_and_update_path(adev->audio_route, device_name);
-+        if (j706f_is_speaker_snd_device(snd_device))
-+            j706f_apply_speaker_rotation(adev);
-         amplifier_set_feedback(adev, snd_device, true);
- 
-         if (SND_DEVICE_OUT_HEADPHONES == snd_device &&
-@@ -8883,8 +8918,11 @@
+@@ -1387,6 +1436,9 @@ int enable_snd_device(struct audio_device *adev,
+     audio_extn_dsm_feedback_enable(adev, snd_device, true);
+     amplifier_enable_devices(snd_device, true);
+
++    if (j706f_is_speaker_snd_device(snd_device))
++        j706f_apply_speaker_rotation(adev);
++
+     if (platform_can_enable_spkr_prot_on_device(snd_device) &&
+          audio_extn_spkr_prot_is_enabled()) {
+         if (platform_get_spkr_prot_acdb_id(snd_device) < 0) {
+@@ -8856,14 +8908,12 @@ static int adev_set_parameters(struct audio_hw_device *dev, const char *kvpairs)
+
+     ret = str_parms_get_int(parms, "rotation", &val);
+     if (ret >= 0) {
+-        bool reverse_speakers = false;
+         int camera_rotation = CAMERA_ROTATION_LANDSCAPE;
+         switch (val) {
+         // FIXME: note that the code below assumes that the speakers are in the correct placement
+         //   relative to the user when the device is rotated 90deg from its default rotation. This
+         //   assumption is device-specific, not platform-specific like this code.
+         case 270:
+-            reverse_speakers = true;
+             camera_rotation = CAMERA_ROTATION_INVERT_LANDSCAPE;
+             break;
+         case 0:
+@@ -8883,8 +8933,12 @@ static int adev_set_parameters(struct audio_hw_device *dev, const char *kvpairs)
              //   - set rotation and cache the rotation value
              adev->camera_orientation =
                  (adev->camera_orientation & ~CAMERA_ROTATION_MASK) | camera_rotation;
--            if (!audio_extn_is_maxx_audio_enabled())
++            // Speaker rotation is handled through DSP CH_BAL; keep ADM channel
++            // swap disabled so rotation 270 is not double-swapped.
 +            s_j706f_rotation = val;
-+            if (!audio_extn_is_maxx_audio_enabled()) {
-                 platform_check_and_set_swap_lr_channels(adev, reverse_speakers);
-+                j706f_apply_speaker_rotation(adev);
-+            }
++            j706f_apply_speaker_rotation(adev);
+             if (!audio_extn_is_maxx_audio_enabled())
+-                platform_check_and_set_swap_lr_channels(adev, reverse_speakers);
++                platform_check_and_set_swap_lr_channels(adev, false);
          }
      }
- 
+
