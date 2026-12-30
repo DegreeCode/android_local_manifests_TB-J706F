@@ -1,0 +1,17 @@
+diff --git a/core/java/com/android/internal/notification/SystemNotificationChannels.java b/core/java/com/android/internal/notification/SystemNotificationChannels.java
+index 415aaa0243a7af300b7b309d2aa344b422bbf1b1..43a15f5d758db0ae55a7a6eecb7bc1537ff3def4 100644
+--- a/core/java/com/android/internal/notification/SystemNotificationChannels.java
++++ b/core/java/com/android/internal/notification/SystemNotificationChannels.java
+@@ -112,8 +112,10 @@ public class SystemNotificationChannels {
+         final NotificationChannel developerImportant = new NotificationChannel(
+                 DEVELOPER_IMPORTANT,
+                 context.getString(R.string.notification_channel_developer_important),
+-                NotificationManager.IMPORTANCE_HIGH);
+-        developer.setBlockable(true);
++                NotificationManager.IMPORTANCE_LOW);
++        developerImportant.setSound(null, null);
++        developerImportant.enableVibration(false);
++        developerImportant.setBlockable(true);
+         channelsList.add(developerImportant);
+ 
+         final NotificationChannel updates = new NotificationChannel(

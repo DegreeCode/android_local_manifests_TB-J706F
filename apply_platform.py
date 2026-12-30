@@ -148,7 +148,8 @@ def main():
         "hardware/qcom-caf/sm8150/display": [HERE / "patches/display.patch"],
         "hardware/qcom-caf/bootctrl": [HERE / "patches/bootctrl.patch"],
         "bootable/recovery": [HERE / "patches/recovery.patch"],
-        "frameworks/base": [HERE / "patches/settingslib.patch", HERE / "patches/brightness.patch"],
+        "frameworks/base": [HERE / "patches/settingslib.patch", HERE / "patches/brightness.patch",
+                            HERE / "patches/notifications.patch"],
         "hardware/interfaces": [HERE / "patches/sensors.patch", HERE / "patches/axes.patch"],
         "vendor/qcom/opensource/healthd-ext": [HERE / "patches/gauge.patch"],
     }

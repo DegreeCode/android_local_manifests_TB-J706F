@@ -1,21 +1,3 @@
-diff --git a/sdm/libs/core/drm/hw_device_drm.cpp b/sdm/libs/core/drm/hw_device_drm.cpp
-index 9510ad32caa385f720880df08ed313c0f453fe7b..49e9129e796ce76b82cf78f33687a1929c2ea8d2 100644
---- a/sdm/libs/core/drm/hw_device_drm.cpp
-+++ b/sdm/libs/core/drm/hw_device_drm.cpp
-@@ -1082,6 +1082,13 @@ DisplayError HWDeviceDRM::DozeSuspend(const HWQosData &qos_data, int *release_fe
- }
-
- void HWDeviceDRM::SetQOSData(const HWQosData &qos_data) {
-+  // ResourceDefault leaves QoS zeroed; skip empty votes so SDE keeps safe defaults.
-+  if (!qos_data.clock_hz && !qos_data.core_ab_bps && !qos_data.core_ib_bps &&
-+      !qos_data.llcc_ab_bps && !qos_data.llcc_ib_bps &&
-+      !qos_data.dram_ab_bps && !qos_data.dram_ib_bps &&
-+      !qos_data.rot_prefill_bw_bps && !qos_data.rot_clock_hz) {
-+    return;
-+  }
-   drm_atomic_intf_->Perform(DRMOps::CRTC_SET_CORE_CLK, token_.crtc_id, qos_data.clock_hz);
-   drm_atomic_intf_->Perform(DRMOps::CRTC_SET_CORE_AB, token_.crtc_id, qos_data.core_ab_bps);
-   drm_atomic_intf_->Perform(DRMOps::CRTC_SET_CORE_IB, token_.crtc_id, qos_data.core_ib_bps);
 diff --git a/sdm/libs/hwc2/hwc_buffer_allocator.cpp b/sdm/libs/hwc2/hwc_buffer_allocator.cpp
 index 7085901828ad26d6643492a7466ceef2fba9e7b3..417e42133340f7fbbd7864ad8202abb49dec1dd4 100644
 --- a/sdm/libs/hwc2/hwc_buffer_allocator.cpp

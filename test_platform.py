@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import prepare
 from apply_platform import apply_all, git, plan
 
 
@@ -104,6 +105,38 @@ new file mode 100644
             apply_all([change], fail)
         self.assertEqual(self.source.read_text(), "updated\n")
         self.assertFalse(self.new.exists())
+
+
+class PatchFiles(unittest.TestCase):
+    def patch(self, name):
+        return prepare.HERE / "patches" / name
+
+    def test_notification_patch_is_single_clean_diff(self):
+        path = self.patch("notifications.patch")
+        text = path.read_text()
+        source = "core/java/com/android/internal/notification/SystemNotificationChannels.java"
+        self.assertEqual(text.count("diff --git "), 1)
+        self.assertTrue(text.startswith(f"diff --git a/{source} b/{source}\n"))
+        self.assertIn("@@ -112,8 +112,10 @@", text)
+        for line in (
+            "-                NotificationManager.IMPORTANCE_HIGH);",
+            "-        developer.setBlockable(true);",
+            "+                NotificationManager.IMPORTANCE_LOW);",
+            "+        developerImportant.setSound(null, null);",
+            "+        developerImportant.enableVibration(false);",
+            "+        developerImportant.setBlockable(true);",
+        ):
+            self.assertIn(line + "\n", text)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+
+    def test_display_patch_only_has_ubwc_usage_flags(self):
+        text = self.patch("display.patch").read_text()
+        target = "sdm/libs/hwc2/hwc_buffer_allocator.cpp"
+        self.assertEqual(text.count("diff --git "), 1)
+        self.assertTrue(text.startswith(f"diff --git a/{target} b/{target}\n"))
+        self.assertNotIn("hw_device_drm.cpp", text)
+        self.assertIn("+    usage |= BufferUsage::GPU_RENDER_TARGET;\n", text)
+        self.assertIn("+    usage |= BufferUsage::COMPOSER_OVERLAY;\n", text)
 
 
 if __name__ == "__main__":
