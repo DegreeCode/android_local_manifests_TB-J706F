@@ -20,11 +20,11 @@ index 9367e0b..bdb057e 100644
 +{
 +    switch (rotation) {
 +    case 90:
-+        return 0x06;
++        return 0x09;
 +    case 180:
 +        return 0x0A;
 +    case 270:
-+        return 0x09;
++        return 0x06;
 +    case 0:
 +    default:
 +        return 0x05;

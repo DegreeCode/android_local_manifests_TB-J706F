@@ -207,9 +207,9 @@ class AudioPatch(unittest.TestCase):
         self.assertIn("mixer_get_ctl_by_name(adev->mixer, name)", patch_text)
         self.assertIn("mixer_ctl_set_array(ctl, bal, sizeof(bal))", patch_text)
         for pattern in (r"case 0:\s*\+?\s*default:\s*\+?\s*return 0x05;",
-                        r"case 90:\s*\+?\s*return 0x06;",
+                        r"case 90:\s*\+?\s*return 0x09;",
                         r"case 180:\s*\+?\s*return 0x0A;",
-                        r"case 270:\s*\+?\s*return 0x09;"):
+                        r"case 270:\s*\+?\s*return 0x06;"):
             self.assertRegex(patch_text, pattern)
 
         helper = patch_text[patch_text.index("static bool j706f_is_speaker_snd_device"):
