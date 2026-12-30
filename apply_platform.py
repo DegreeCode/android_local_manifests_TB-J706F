@@ -142,6 +142,7 @@ def main():
     git(device, "diff", "--quiet", "HEAD", "--", "configs/kernel/BoardConfigKernel.mk")
     patches = {
         "art": [kit / "art/j706f-uffd-move.patch"],
+        "packages/modules/Bluetooth": [HERE / "patches/bluetooth.patch"],
         CONN: [kit / "connectivity/j706f-loader.patch", kit / "objects/j706f-objects.patch"],
         "hardware/qcom-caf/sm8150/audio": [HERE / "patches/audio.patch"],
         "hardware/qcom-caf/sm8150/display": [HERE / "patches/display.patch"],

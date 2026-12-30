@@ -7,6 +7,9 @@
   <extend-project name="LineageOS/android_art" path="art"
                   upstream="refs/heads/lineage-24.0"
                   revision="747707d6ce1c145f2249f120c692e0aeb2b8a257" />
+  <extend-project name="LineageOS/android_packages_modules_Bluetooth" path="packages/modules/Bluetooth"
+                  upstream="refs/heads/lineage-24.0"
+                  revision="16e42f5086cb67730c873b0e83fe848664b70473" />
   <extend-project name="LineageOS/android_packages_modules_Connectivity" path="packages/modules/Connectivity"
                   upstream="refs/heads/lineage-24.0"
                   revision="7c04d866538e6f689823b769fb5c1e614ca0e295" />
@@ -36,7 +39,7 @@
                   revision="ce14ba6b64268846c0aea9d50ecd2db2d70ec843" />
   <project path="device/lenovo/J706F" name="android_device_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
-           revision="ae38c3e0a9d782256d8af04c994023e0a72262181c9d57572269af44c8cbb8ac" />
+           revision="29e704cd372c707bb80f99491e4d025197f1c7d48f056078514a081f9c88fdcd" />
   <project path="kernel/lenovo/sm6150" name="android_kernel_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
            revision="28cea830f05919cf6cb6cd2553f51bb9527026b197b25c598487f2cfb2daa454" />

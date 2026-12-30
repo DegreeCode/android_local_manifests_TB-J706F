@@ -2,7 +2,7 @@
 # Lenovo TB-J706F local manifest
 
 [J706F.xml](J706F.xml) selects the Wi-Fi device tree, kernel, ART,
-Connectivity, system/bpf, frameworks/base, hardware/interfaces,
+Bluetooth, Connectivity, system/bpf, frameworks/base, hardware/interfaces,
 CAF SM8150 audio and display, CAF Boot Control, QTI healthd-ext and
 Lineage Recovery for LineageOS 24.0 (Android 17). The remaining platform
 projects follow the base manifest. Vendor files come from a local ROW dump.
@@ -49,7 +49,7 @@ PY
 
 On later updates regenerate the platform XML, sync the platform and
 check out the corresponding device and kernel commits in clean trees.
-Keep Git metadata for all eight checkouts. Before lunch, inspect and
+Keep Git metadata for every pinned checkout. Before lunch, inspect and
 apply the platform changes from the Android root.
 
 ```bash
@@ -72,7 +72,7 @@ XZ ramdisks and 44 signed modules built for `4.14.357-revanta.2026.12.27`.
 Place the device and kernel Git repositories under `$SOURCES` in sibling
 directories named `device` and `kernel`. The required `--base` argument
 takes a flattened LineageOS manifest without the J706F projects. Generate it with
-`repo manifest -r -o "$BASE_MANIFEST"` after syncing the platform. The eight
+`repo manifest -r -o "$BASE_MANIFEST"` after syncing the platform. The
 resolved platform commits must match J706F.xml. Validation accepts a base
 with branch references before sync. Use a revision-locked base for export.
 
@@ -101,8 +101,11 @@ Keep this archive separate from Android OTA packages.
 
 The current manifest uses upstream LineageOS commits. The pinned kernel
 supplies the ART and Connectivity patches under `scripts/tb-j706f/lineage24`.
-This repository supplies audio, display, Boot Control, recovery, sensors and SettingsLib patches in
-[patches/](patches/). The audio patch applies the four-way quad-speaker
+This repository supplies Bluetooth, audio, display, Boot Control, recovery, sensors and SettingsLib patches in
+[patches/](patches/). The Bluetooth patch adds `RevantaRelay` debug events for
+SCO setup and teardown. It counts established links and distinguishes separate
+peers without logging their addresses or connection handles. It leaves packet
+routing unchanged. The audio patch applies the four-way quad-speaker
 rotation mixer paths (`speaker-reverse-default/90/180/270`) on orientation
 changes and speaker activation. The SettingsLib change moves the factory Wi-Fi address query
 off the About tablet UI thread while preserving the tap-to-reveal behavior.

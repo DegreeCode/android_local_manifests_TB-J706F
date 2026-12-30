@@ -1,0 +1,84 @@
+diff --git a/system/stack/btm/btm_sco.cc b/system/stack/btm/btm_sco.cc
+--- a/system/stack/btm/btm_sco.cc
++++ b/system/stack/btm/btm_sco.cc
+@@ -973,6 +973,32 @@
+   btm_esco_conn_rsp(BTM_MAX_SCO_LINKS, HCI_ERR_HOST_REJECT_RESOURCES, bda, nullptr);
+ }
+
++// Relay diagnostics run only on SCO state events, never on the packet path.
++// BTM_GetNumScoLinks also counts pending operations. Report only established
++// links, and keep addresses and connection handles out of the log.
++static void relay_sco_snapshot(const char* event, unsigned status) {
++  unsigned connected = 0;
++  unsigned inband = 0;
++  bool distinct_peers = false;
++  const tSCO_CONN* first = nullptr;
++  for (const auto& link : btm_cb.sco_cb.sco_db) {
++    if (link.state != SCO_ST_CONNECTED || link.hci_handle == HCI_INVALID_HANDLE ||
++        !link.rem_bd_known || link.esco.data.bd_addr == RawAddress::kEmpty) {
++      continue;
++    }
++    ++connected;
++    if (link.is_inband()) ++inband;
++    if (first == nullptr) {
++      first = &link;
++    } else if (first->hci_handle != link.hci_handle &&
++               first->esco.data.bd_addr != link.esco.data.bd_addr) {
++      distinct_peers = true;
++    }
++  }
++  log::debug("RevantaRelay event={} code=0x{:02x} connected={} distinct_peers={} hci_requested={}",
++             event, status, connected, distinct_peers, inband);
++}
++
+ /*******************************************************************************
+  *
+  * Function         btm_sco_connected
+@@ -1002,6 +1028,7 @@
+
+       link.state = SCO_ST_CONNECTED;
+       link.hci_handle = hci_handle;
++      relay_sco_snapshot("connected", 0);
+
+       BTM_LogHistory(
+               kBtmLogTag, bda, "Connection success",
+@@ -1060,6 +1087,7 @@
+  *
+  ******************************************************************************/
+ void btm_sco_create_command_status_failed(tHCI_STATUS hci_status) {
++  relay_sco_snapshot("command_failed", static_cast<unsigned>(hci_status));
+   for (uint16_t idx = 0; idx < BTM_MAX_SCO_LINKS; idx++) {
+     tSCO_CONN* p = &btm_cb.sco_cb.sco_db[idx];
+     if (p->state == SCO_ST_CONNECTING && p->is_orig) {
+@@ -1093,6 +1121,7 @@
+  ******************************************************************************/
+ void btm_sco_connection_failed(tHCI_STATUS hci_status, const RawAddress& bda, uint16_t hci_handle,
+                                tBTM_ESCO_DATA* /* p_esco_data */) {
++  relay_sco_snapshot("setup_failed", static_cast<unsigned>(hci_status));
+   for (uint16_t sco_index = 0; sco_index < BTM_MAX_SCO_LINKS; sco_index++) {
+     auto& link = btm_cb.sco_cb.sco_db[sco_index];
+     if ((link.state == SCO_ST_CONNECTING || link.state == SCO_ST_LISTENING ||
+@@ -1220,6 +1249,7 @@
+       link.state = SCO_ST_UNUSED;
+       link.hci_handle = HCI_INVALID_HANDLE;
+       link.rem_bd_known = false;
++      relay_sco_snapshot("disconnected", static_cast<unsigned>(reason));
+       link.esco.p_esco_cback = NULL; /* Deregister eSCO callback */
+       (*link.p_disc_cb)(sco_index, NO_FAILURE);
+
+@@ -1260,6 +1290,7 @@
+   p_sco->state = SCO_ST_UNUSED;
+   p_sco->hci_handle = HCI_INVALID_HANDLE;
+   p_sco->rem_bd_known = false;
++  relay_sco_snapshot("disconnected", static_cast<unsigned>(reason));
+   p_sco->esco.p_esco_cback = NULL; /* Deregister eSCO callback */
+   SCO_CONNECTION_FAILURES failureReason =
+           (reason == tHCI_REASON::HCI_ERR_PEER_USER ||
+@@ -1328,6 +1359,7 @@
+     if (link.state != SCO_ST_UNUSED) {
+       if (!bda || (link.esco.data.bd_addr == *bda && link.rem_bd_known)) {
+         link.state = SCO_ST_UNUSED;
++        relay_sco_snapshot("acl_removed", 0);
+         link.esco.p_esco_cback = NULL; /* Deregister eSCO callback */
+         (*link.p_disc_cb)(sco_index, NO_FAILURE);
+       }
