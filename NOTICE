@@ -11,6 +11,9 @@ Copyright (C) 2019, 2024, 2025 The Android Open Source Project.
 The healthd-ext patch includes excerpts from aidl/main.cpp.
 Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
 SPDX-License-Identifier: BSD-3-Clause-Clear
+The CAF audio patch includes excerpts from hal/audio_hw.c.
+Copyright (c) 2013-2021, The Linux Foundation. All rights reserved.
+Copyright (C) 2013 The Android Open Source Project. Licensed under Apache-2.0.
 In a generated patch bundle, ART and Connectivity changes originate from
 the kernel lineage24 kit. Each file retains its upstream license terms.
 The CAF excerpts in patches/bootctrl.patch and patches/display.patch retain

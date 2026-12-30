@@ -13,6 +13,9 @@
   <extend-project name="LineageOS/android_system_bpf" path="system/bpf"
                   upstream="refs/heads/lineage-24.0"
                   revision="1787201ef62581ee5532fdb1e5b0cbc3fb137dab" />
+  <extend-project name="LineageOS/android_hardware_qcom_audio" path="hardware/qcom-caf/sm8150/audio"
+                  upstream="refs/heads/lineage-24.0-caf-sm8150"
+                  revision="3ac0f60c063abd720724c6ee2734eed8c0910faa" />
   <extend-project name="LineageOS/android_hardware_qcom_display" path="hardware/qcom-caf/sm8150/display"
                   upstream="refs/heads/lineage-24.0-caf-sm8150"
                   revision="85bf95a3ab2774ba3314a07fe43e09b34c0d074f" />
@@ -33,7 +36,7 @@
                   revision="ce14ba6b64268846c0aea9d50ecd2db2d70ec843" />
   <project path="device/lenovo/J706F" name="android_device_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
-           revision="11cf5dcaff6823d9f663aa0f9c12923f81bf16caff8229cf11bce506c845cb98" />
+           revision="374ece79666b375b1a2d843ec54fd8cd4c98ae05ea5175d3f83bf855624f4515" />
   <project path="kernel/lenovo/sm6150" name="android_kernel_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
            revision="28cea830f05919cf6cb6cd2553f51bb9527026b197b25c598487f2cfb2daa454" />

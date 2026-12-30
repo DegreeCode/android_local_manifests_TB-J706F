@@ -16,14 +16,15 @@ PROJECTS = {
     "kernel/lenovo/sm6150": ("kernel", "android_kernel_lenovo_TB-J706F", "next"),
 }
 CAF_BRANCHES = {
+    "hardware/qcom-caf/sm8150/audio": "lineage-24.0-caf-sm8150",
     "hardware/qcom-caf/sm8150/display": "lineage-24.0-caf-sm8150",
     "hardware/qcom-caf/bootctrl": "lineage-24.0-caf",
 }
 PLATFORM = {"art", "packages/modules/Connectivity", "system/bpf",
             "bootable/recovery", "frameworks/base", "hardware/interfaces", "vendor/qcom/opensource/healthd-ext", *CAF_BRANCHES}
 BASE_PATHS = PLATFORM | {"vendor/lineage", "tools/extract-utils",
-                         "device/qcom/sepolicy_vndr/legacy-um"}
-BASE_PATHS.update("hardware/qcom-caf/sm8150/" + n for n in ("audio", "media"))
+                         "device/qcom/sepolicy_vndr/legacy-um",
+                         "hardware/qcom-caf/sm8150/media"}
 
 
 def require(test, message):

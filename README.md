@@ -3,7 +3,7 @@
 
 [J706F.xml](J706F.xml) selects the Wi-Fi device tree, kernel, ART,
 Connectivity, system/bpf, frameworks/base, hardware/interfaces,
-CAF SM8150 display, CAF Boot Control, QTI healthd-ext and
+CAF SM8150 audio and display, CAF Boot Control, QTI healthd-ext and
 Lineage Recovery for LineageOS 24.0 (Android 17). The remaining platform
 projects follow the base manifest. Vendor files come from a local ROW dump.
 
@@ -98,8 +98,10 @@ Keep this archive separate from Android OTA packages.
 
 The current manifest uses upstream LineageOS commits. The pinned kernel
 supplies the ART and Connectivity patches under `scripts/tb-j706f/lineage24`.
-This repository supplies display, Boot Control, recovery, sensors and SettingsLib patches in
-[patches/](patches/). The SettingsLib change moves the factory Wi-Fi address query
+This repository supplies audio, display, Boot Control, recovery, sensors and SettingsLib patches in
+[patches/](patches/). The audio patch applies the four-way quad-speaker
+rotation mixer paths (`speaker-reverse-default/90/180/270`) on orientation
+changes and speaker activation. The SettingsLib change moves the factory Wi-Fi address query
 off the About tablet UI thread while preserving the tap-to-reveal behavior.
 The sensors patch associates the HIDL 2.1 interface with the existing Multi-HAL
 service so init can handle requests from hwservicemanager. The axes patch

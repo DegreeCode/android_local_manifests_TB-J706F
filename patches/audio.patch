@@ -1,0 +1,65 @@
+diff --git a/hal/audio_hw.c b/hal/audio_hw.c
+--- a/hal/audio_hw.c
++++ b/hal/audio_hw.c
+@@ -1346,6 +1346,39 @@
+     return 0;
+ }
+ 
++static int s_j706f_rotation = 0;
++
++static const char *j706f_rotation_mixer_path(int rotation)
++{
++    switch (rotation) {
++    case 90:
++        return "speaker-reverse-90";
++    case 180:
++        return "speaker-reverse-180";
++    case 270:
++        return "speaker-reverse-270";
++    case 0:
++    default:
++        return "speaker-reverse-default";
++    }
++}
++
++static bool j706f_is_speaker_snd_device(snd_device_t snd_device)
++{
++    return snd_device == SND_DEVICE_OUT_SPEAKER ||
++           snd_device == SND_DEVICE_OUT_SPEAKER_REVERSE ||
++           snd_device == SND_DEVICE_OUT_SPEAKER_PROTECTED ||
++           snd_device == SND_DEVICE_OUT_SPEAKER_SAFE;
++}
++
++static void j706f_apply_speaker_rotation(struct audio_device *adev)
++{
++    if (!adev || !adev->audio_route)
++        return;
++    audio_route_apply_and_update_path(adev->audio_route,
++                                      j706f_rotation_mixer_path(s_j706f_rotation));
++}
++
+ int enable_snd_device(struct audio_device *adev,
+                       snd_device_t snd_device)
+ {
+@@ -1472,6 +1505,8 @@
+         }
+         audio_extn_dev_arbi_acquire(snd_device);
+         audio_route_apply_and_update_path(adev->audio_route, device_name);
++        if (j706f_is_speaker_snd_device(snd_device))
++            j706f_apply_speaker_rotation(adev);
+         amplifier_set_feedback(adev, snd_device, true);
+ 
+         if (SND_DEVICE_OUT_HEADPHONES == snd_device &&
+@@ -8883,8 +8918,11 @@
+             //   - set rotation and cache the rotation value
+             adev->camera_orientation =
+                 (adev->camera_orientation & ~CAMERA_ROTATION_MASK) | camera_rotation;
+-            if (!audio_extn_is_maxx_audio_enabled())
++            s_j706f_rotation = val;
++            if (!audio_extn_is_maxx_audio_enabled()) {
+                 platform_check_and_set_swap_lr_channels(adev, reverse_speakers);
++                j706f_apply_speaker_rotation(adev);
++            }
+         }
+     }
+ 
