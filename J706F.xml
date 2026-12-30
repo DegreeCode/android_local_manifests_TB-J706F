@@ -16,6 +16,9 @@
   <extend-project name="LineageOS/android_system_bpf" path="system/bpf"
                   upstream="refs/heads/lineage-24.0"
                   revision="1787201ef62581ee5532fdb1e5b0cbc3fb137dab" />
+  <extend-project name="LineageOS/android_system_zygote" path="system/zygote"
+                  upstream="refs/heads/lineage-24.0"
+                  revision="592d0d0fc66bf90d18dbb9dbcaedfc49c358b932" />
   <extend-project name="LineageOS/android_hardware_qcom_audio" path="hardware/qcom-caf/sm8150/audio"
                   upstream="refs/heads/lineage-24.0-caf-sm8150"
                   revision="3ac0f60c063abd720724c6ee2734eed8c0910faa" />
@@ -39,9 +42,9 @@
                   revision="ce14ba6b64268846c0aea9d50ecd2db2d70ec843" />
   <project path="device/lenovo/J706F" name="android_device_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
-           revision="75feded7035c86decd38862d168751a22c0cbe16b7a15c8a9854f7fd0361194e" />
+           revision="e64fbc16e975c2776588fc2f036c9e59f016ab383de48c2b6aa6cb187c0007d7" />
   <project path="kernel/lenovo/sm6150" name="android_kernel_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
-           revision="1306e4718be41423c241d598da7188486a29d924d3e384e3b007c1b34e82e217" />
+           revision="70d7f0bac2e960d1e6e3c0f469c3b70f5e73b85497c9739f81d659132fb173ac" />
   <!-- vendor/lenovo/J706F is generated from a local ROW dump by extract-files.py. -->
 </manifest>

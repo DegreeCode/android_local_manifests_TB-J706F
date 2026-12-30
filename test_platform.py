@@ -138,6 +138,26 @@ class PatchFiles(unittest.TestCase):
         self.assertIn("+    usage |= BufferUsage::GPU_RENDER_TARGET;\n", text)
         self.assertIn("+    usage |= BufferUsage::COMPOSER_OVERLAY;\n", text)
 
+    def test_zygote_patch_drops_capabilities_dynamically(self):
+        path = self.patch("zygote.patch")
+        text = path.read_text()
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+        files = [line.removeprefix("diff --git a/").split(" b/")[0]
+                 for line in text.splitlines() if line.startswith("diff --git a/")]
+        self.assertEqual(text.count("diff --git "), 2)
+        self.assertCountEqual(files, ["zygote-sys/src/lib.rs", "zygote/src/child_process.rs"])
+        for line in (
+            "-use cap::{self, CapabilitiesSet, Capability, CapabilityFlags};",
+            "+use cap::{CapabilitiesSet, CapabilityFlags};",
+            "+pub fn prctl_capbset_read(cap: c_int) -> Result<bool> {",
+            "+pub fn prctl_capbset_drop(cap: c_int) -> Result<()> {",
+            "+                Err(sys::Error::Libc(errno)) if errno.is(libc::EINVAL) => break,",
+            '+                                warn!("prctl(PR_CAPBSET_DROP, {cap}) failed with EINVAL");',
+        ):
+            self.assertIn(line + "\n", text)
+        added = [line for line in text.splitlines() if line.startswith("+")]
+        self.assertFalse(any("use cap::" in line and "Capability," in line for line in added))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,80 @@
+diff --git a/zygote-sys/src/lib.rs b/zygote-sys/src/lib.rs
+index 4f85d0c67e65ea0889e33aa8ba8aee330addacb7..10ea6ebc780fddf055fa24b47b87e7749c6f00bc 100644
+--- a/zygote-sys/src/lib.rs
++++ b/zygote-sys/src/lib.rs
+@@ -1531,6 +1531,26 @@ pub fn prctl_set_no_new_privs() -> Result<()> {
+     check_failure_with_void(unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) })
+ }
+ 
++/// A safe wrapper around the [`libc::prctl`] `PR_CAPBSET_READ` operation.
++///
++/// See: `man prctl`
++/// See: `man capabilities`
++pub fn prctl_capbset_read(cap: c_int) -> Result<bool> {
++    // SAFETY: The `libc::prctl` `PR_CAPBSET_READ` operation takes a capability
++    //         number and can return `EINVAL` only when the number is invalid.
++    check_failure(unsafe { libc::prctl(libc::PR_CAPBSET_READ, cap, 0, 0, 0) }).map(|v| v != 0)
++}
++
++/// A safe wrapper around the [`libc::prctl`] `PR_CAPBSET_DROP` operation.
++///
++/// See: `man prctl`
++/// See: `man capabilities`
++pub fn prctl_capbset_drop(cap: c_int) -> Result<()> {
++    // SAFETY: The `libc::prctl` `PR_CAPBSET_DROP` operation takes a capability
++    //         number and can only return `EINVAL` or `EPERM`.
++    check_failure_with_void(unsafe { libc::prctl(libc::PR_CAPBSET_DROP, cap, 0, 0, 0) })
++}
++
+ /// A safe wrapper around [`libc::read`].
+ ///
+ /// See: `man read`
+diff --git a/zygote/src/child_process.rs b/zygote/src/child_process.rs
+index f6ec7413f96526a0dc6dd2ade393b30aaea8abde..5738d255c52694540d3a2f84f4d8489689358a8f 100644
+--- a/zygote/src/child_process.rs
++++ b/zygote/src/child_process.rs
+@@ -22,7 +22,7 @@ use std::{
+ 
+ use log::warn;
+ 
+-use cap::{self, CapabilitiesSet, Capability, CapabilityFlags};
++use cap::{CapabilitiesSet, CapabilityFlags};
+ 
+ use crate::{
+     arguments::ARG,
+@@ -81,11 +81,31 @@ pub(crate) fn re_initialize(
+ 
+     // Drop capabilities bounding set if requested
+     if let Some(cap_bound) = spawn_params.cap_bound {
+-        for flag in cap_bound.complement().iter() {
+-            let cap = Capability::try_from(flag.bits().trailing_zeros()).unwrap();
+-            if cap::cap_within_bound(cap).expect("Failed to check capability bound") {
+-                cap::cap_drop_bound(cap).expect("Failed to drop capability bound");
++        let keep_bits: u64 = cap_bound.bits();
++        let mut cap: libc::c_int = 0;
++        loop {
++            match sys::prctl_capbset_read(cap) {
++                Ok(true) => {
++                    let keep = 1u64.checked_shl(cap as u32).is_some_and(|bit| (keep_bits & bit) != 0);
++                    if !keep {
++                        match sys::prctl_capbset_drop(cap) {
++                            Ok(()) => {}
++                            Err(sys::Error::Libc(errno)) if errno.is(libc::EINVAL) => {
++                                warn!("prctl(PR_CAPBSET_DROP, {cap}) failed with EINVAL");
++                            }
++                            Err(errno) => {
++                                panic!("Failed to drop capability bound {cap}: {errno}");
++                            }
++                        }
++                    }
++                }
++                Ok(false) => {}
++                Err(sys::Error::Libc(errno)) if errno.is(libc::EINVAL) => break,
++                Err(errno) => {
++                    panic!("Failed to check capability bound {cap}: {errno}");
++                }
+             }
++            cap += 1;
+         }
+     }
+ 

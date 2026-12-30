@@ -2,7 +2,7 @@
 # Lenovo TB-J706F local manifest
 
 [J706F.xml](J706F.xml) selects the Wi-Fi device tree, kernel, ART,
-Bluetooth, Connectivity, system/bpf, frameworks/base, hardware/interfaces,
+Bluetooth, Connectivity, system/bpf, system/zygote, frameworks/base, hardware/interfaces,
 CAF SM8150 audio and display, CAF Boot Control, QTI healthd-ext and
 Lineage Recovery for LineageOS 24.0 (Android 17). The remaining platform
 projects follow the base manifest. Vendor files come from a local ROW dump.
@@ -66,8 +66,8 @@ for sideloading initial GApps in Lineage Recovery and preserving them via
 
 ## Offline verification and export
 
-The kernel is Revanta `4.14.357.revanta.2026.12.28`. The ROM uses Clang 12,
-XZ ramdisks and 44 signed modules built for `4.14.357-revanta.2026.12.28`.
+The kernel is Revanta `4.14.357.revanta.2026.12.29`. The ROM uses Clang 12,
+XZ ramdisks and 44 signed modules built for `4.14.357-revanta.2026.12.29`.
 
 Place the device and kernel Git repositories under `$SOURCES` in sibling
 directories named `device` and `kernel`. The required `--base` argument
@@ -101,7 +101,7 @@ Keep this archive separate from Android OTA packages.
 
 The current manifest uses upstream LineageOS commits. The pinned kernel
 supplies the ART and Connectivity patches under `scripts/tb-j706f/lineage24`.
-This repository supplies Bluetooth, audio, display, Boot Control, recovery, sensors and SettingsLib patches in
+This repository supplies Bluetooth, audio, display, Boot Control, recovery, sensors, SettingsLib and zygote patches in
 [patches/](patches/). The Bluetooth patch adds `RevantaRelay` debug events for
 SCO setup and teardown. It counts established links and distinguishes separate
 peers without logging their addresses or connection handles. It leaves packet
