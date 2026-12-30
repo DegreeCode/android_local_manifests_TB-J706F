@@ -60,6 +60,9 @@ python3 -B "$MANIFEST_DIR/apply_platform.py" --apply
 Follow the [device build instructions](https://github.com/DegreeCode/android_device_lenovo_TB-J706F/blob/next/README.md)
 to extract the S630601 ROW vendor files, prepare the toolchain and check
 the images. Repeating the integration on the same source tree is safe.
+See the device README's **GApps installation and OTA preservation** section
+for sideloading initial GApps in Lineage Recovery and preserving them via
+`addon.d` across subsequent TWRP, ADB Sideload, and Android Updater OTAs.
 
 ## Offline verification and export
 
