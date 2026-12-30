@@ -82,3 +82,56 @@ diff --git a/system/stack/btm/btm_sco.cc b/system/stack/btm/btm_sco.cc
          link.esco.p_esco_cback = NULL; /* Deregister eSCO callback */
          (*link.p_disc_cb)(sco_index, NO_FAILURE);
        }
+diff --git a/system/gd/hci/acl_manager/le_impl.h b/system/gd/hci/acl_manager/le_impl.h
+index da70908..545680d 100644
+--- a/system/gd/hci/acl_manager/le_impl.h
++++ b/system/gd/hci/acl_manager/le_impl.h
+@@ -1048,7 +1048,8 @@ public:
+       own_address_type = OwnAddressType::RESOLVABLE_OR_RANDOM_ADDRESS;
+     }
+ 
+-    if (controller_.IsSupported(OpCode::LE_EXTENDED_CREATE_CONNECTION)) {
++    if (controller_.IsSupported(OpCode::LE_EXTENDED_CREATE_CONNECTION) &&
++        controller_.SupportsBleExtendedAdvertising()) {
+       bool only_init_1m_phy =
+               os::GetSystemPropertyBool(kPropertyEnableBleOnlyInit1mPhy, kEnableBleOnlyInit1mPhy);
+ 
+diff --git a/system/gd/hci/controller_impl.cc b/system/gd/hci/controller_impl.cc
+index e20029f..4b68108 100644
+--- a/system/gd/hci/controller_impl.cc
++++ b/system/gd/hci/controller_impl.cc
+@@ -345,6 +345,21 @@ struct ControllerImpl::impl {
+     ErrorCode status = complete_view.GetStatus();
+     log::assert_that(status == ErrorCode::SUCCESS, "Status {}", ErrorCodeText(status));
+     local_supported_commands_ = complete_view.GetSupportedCommands();
++    if (local_version_information_.hci_version_ < HciVersion::V_5_0) {
++      bool cleared = (local_supported_commands_[35] & 0xf0) != 0;
++      for (size_t i = 36; i <= 39; i++) {
++        cleared |= local_supported_commands_[i] != 0;
++      }
++      local_supported_commands_[35] &= 0x0f;
++      local_supported_commands_[36] = 0;
++      local_supported_commands_[37] = 0;
++      local_supported_commands_[38] = 0;
++      local_supported_commands_[39] = 0;
++      if (cleared) {
++        log::info("Cleared Bluetooth 5.0 LE supported commands for HCI version {}",
++                  static_cast<uint8_t>(local_version_information_.hci_version_));
++      }
++    }
+ 
+     if (com_android_bluetooth_flags_check_set_event_mask_p2_support_before_writing()) {
+       if (is_supported(OpCode::SET_EVENT_MASK_PAGE_2)) {
+diff --git a/system/gd/hci/le_address_manager.cc b/system/gd/hci/le_address_manager.cc
+index b15478c..501d9b4 100644
+--- a/system/gd/hci/le_address_manager.cc
++++ b/system/gd/hci/le_address_manager.cc
+@@ -643,7 +643,7 @@ void LeAddressManager::AddDeviceToResolvingList(PeerAddressType peer_identity_ad
+                      HCICommand{std::move(packet_builder)}};
+   cached_commands_.push(std::move(command));
+ 
+-  if (supports_ble_privacy_) {
++  if (supports_ble_privacy_ && controller_->IsSupported(OpCode::LE_SET_PRIVACY_MODE)) {
+     auto packet_builder = hci::LeSetPrivacyModeBuilder::Create(
+             peer_identity_address_type, peer_identity_address, PrivacyMode::DEVICE);
+     Command command = {CommandType::LE_SET_PRIVACY_MODE, HCICommand{std::move(packet_builder)}};

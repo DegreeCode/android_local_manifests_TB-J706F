@@ -158,6 +158,45 @@ class PatchFiles(unittest.TestCase):
         added = [line for line in text.splitlines() if line.startswith("+")]
         self.assertFalse(any("use cap::" in line and "Capability," in line for line in added))
 
+    def test_bluetooth_patch_preserves_relay_and_adds_bt42_guards(self):
+        path = self.patch("bluetooth.patch")
+        text = path.read_text()
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+        self.assertTrue(text.startswith(
+            "diff --git a/system/stack/btm/btm_sco.cc b/system/stack/btm/btm_sco.cc\n"))
+        self.assertEqual(text.count("diff --git "), 4)
+        files = [line.removeprefix("diff --git a/").split(" b/")[0]
+                 for line in text.splitlines() if line.startswith("diff --git a/")]
+        self.assertCountEqual(files, [
+            "system/stack/btm/btm_sco.cc",
+            "system/gd/hci/controller_impl.cc",
+            "system/gd/hci/acl_manager/le_impl.h",
+            "system/gd/hci/le_address_manager.cc",
+        ])
+        for line in (
+            "+static void relay_sco_snapshot(const char* event, unsigned status) {",
+            '+  log::debug("RevantaRelay event={} code=0x{:02x} connected={} distinct_peers={} hci_requested={}",',
+            '+      relay_sco_snapshot("connected", 0);',
+            '+  relay_sco_snapshot("command_failed", static_cast<unsigned>(hci_status));',
+            '+  relay_sco_snapshot("setup_failed", static_cast<unsigned>(hci_status));',
+            '+      relay_sco_snapshot("disconnected", static_cast<unsigned>(reason));',
+            '+  relay_sco_snapshot("disconnected", static_cast<unsigned>(reason));',
+            '+        relay_sco_snapshot("acl_removed", 0);',
+            "+    if (local_version_information_.hci_version_ < HciVersion::V_5_0) {",
+            "+      local_supported_commands_[35] &= 0x0f;",
+            "+      local_supported_commands_[36] = 0;",
+            "+      local_supported_commands_[37] = 0;",
+            "+      local_supported_commands_[38] = 0;",
+            "+      local_supported_commands_[39] = 0;",
+            '+        log::info("Cleared Bluetooth 5.0 LE supported commands for HCI version {}",',
+            "+    if (controller_.IsSupported(OpCode::LE_EXTENDED_CREATE_CONNECTION) &&",
+            "+        controller_.SupportsBleExtendedAdvertising()) {",
+            "+  if (supports_ble_privacy_ && controller_->IsSupported(OpCode::LE_SET_PRIVACY_MODE)) {",
+        ):
+            self.assertIn(line + "\n", text)
+        self.assertTrue(text.endswith("\n"))
+        self.assertNotIn("\\ No newline at end of file", text)
+
 
 if __name__ == "__main__":
     unittest.main()
