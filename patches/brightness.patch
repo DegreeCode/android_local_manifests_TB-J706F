@@ -1,38 +1,130 @@
+diff --git a/core/java/com/android/internal/display/BrightnessUtils.java b/core/java/com/android/internal/display/BrightnessUtils.java
+index 676f6d2f4f3bc069a96d0a1b82fb71db6fa7b71e..ea3cad4fdaf4792fc3bc2e5e35fd2ce68f68b659 100644
+--- a/core/java/com/android/internal/display/BrightnessUtils.java
++++ b/core/java/com/android/internal/display/BrightnessUtils.java
+@@ -16,6 +16,7 @@
+
+ package com.android.internal.display;
+
++import android.os.SystemProperties;
+ import android.util.MathUtils;
+
+ /**
+@@ -38,6 +39,9 @@ public class BrightnessUtils {
+     // so -2 is used instead
+     public static final float INVALID_BRIGHTNESS_IN_CONFIG = -2f;
+
++    private static final boolean sDisableGammaConversion =
++            SystemProperties.getBoolean("sys.brightness.disable_gamma_conversion", true);
++
+     // Hybrid Log Gamma constant values
+     private static final float R = 0.5f;
+     private static final float A = 0.17883277f;
+@@ -51,6 +55,10 @@ public class BrightnessUtils {
+      * @return The corresponding value in the linear space [0 .. 1.0].
+      */
+     public static final float convertGammaToLinear(float val) {
++        if (sDisableGammaConversion) {
++            return Float.isFinite(val) ? MathUtils.constrain(val, 0f, 1f) : 0f;
++        }
++
+         final float ret;
+         if (val <= R) {
+             ret = MathUtils.sq(val / R);
+@@ -74,6 +82,10 @@ public class BrightnessUtils {
+      * @return The corresponding value in gamma space [0 .. 1.0]
+      */
+     public static final float convertLinearToGamma(float val) {
++        if (sDisableGammaConversion) {
++            return Float.isFinite(val) ? MathUtils.constrain(val, 0f, 1f) : 0f;
++        }
++
+         // For some reason, HLG normalizes to the range [0, 12] rather than [0, 1]
+         final float normalizedVal = val * 12;
+         final float ret;
+diff --git a/packages/SettingsLib/DisplayUtils/src/com/android/settingslib/display/BrightnessUtils.java b/packages/SettingsLib/DisplayUtils/src/com/android/settingslib/display/BrightnessUtils.java
+index 3c06f8ae9972f8cd205cca14303e3e7de9de6a8c..0d7556d89571a65600da8166e41a6387b7d4ae0d 100644
+--- a/packages/SettingsLib/DisplayUtils/src/com/android/settingslib/display/BrightnessUtils.java
++++ b/packages/SettingsLib/DisplayUtils/src/com/android/settingslib/display/BrightnessUtils.java
+@@ -23,7 +23,7 @@ import android.util.MathUtils;
+ public class BrightnessUtils {
+
+     public static final boolean sDisableGammaConversion =
+-            SystemProperties.getBoolean("sys.brightness.disable_gamma_conversion", false);
++            SystemProperties.getBoolean("sys.brightness.disable_gamma_conversion", true);
+
+     public static final int GAMMA_SPACE_MIN = 0;
+     public static final int GAMMA_SPACE_MAX = 65535;
+@@ -60,7 +60,8 @@ public class BrightnessUtils {
+         final float normalizedVal = MathUtils.norm(GAMMA_SPACE_MIN, GAMMA_SPACE_MAX, val);
+
+         if (sDisableGammaConversion) {
+-            return Math.round(MathUtils.lerp(min, max, normalizedVal));
++            if (max <= min) return min;
++            return Math.round(MathUtils.lerp(min, max, MathUtils.constrain(normalizedVal, 0f, 1f)));
+         }
+
+         final float ret;
+@@ -88,7 +89,8 @@ public class BrightnessUtils {
+         final float normalizedVal = MathUtils.norm(GAMMA_SPACE_MIN, GAMMA_SPACE_MAX, val);
+
+         if (sDisableGammaConversion) {
+-            return MathUtils.lerp(min, max, normalizedVal);
++            if (max <= min || !Float.isFinite(max - min)) return min;
++            return MathUtils.lerp(min, max, MathUtils.constrain(normalizedVal, 0f, 1f));
+         }
+
+         final float ret;
+@@ -143,7 +145,10 @@ public class BrightnessUtils {
+      */
+     public static final int convertLinearToGammaFloat(float val, float min, float max) {
+         if (sDisableGammaConversion) {
+-            final float normalizedVal = MathUtils.norm(min, max, val);
++            if (max <= min || !Float.isFinite(max - min) || !Float.isFinite(val)) {
++                return GAMMA_SPACE_MIN;
++            }
++            final float normalizedVal = MathUtils.constrain(MathUtils.norm(min, max, val), 0f, 1f);
+             return Math.round(MathUtils.lerp(GAMMA_SPACE_MIN, GAMMA_SPACE_MAX, normalizedVal));
+         }
+
 diff --git a/packages/SystemUI/pods/brightness/src/main/domain/interactor/ScreenBrightnessInteractorImpl.kt b/packages/SystemUI/pods/brightness/src/main/domain/interactor/ScreenBrightnessInteractorImpl.kt
-index 3559ba14ed82822ddab0a19e9914570a41116a75..6ba5616fac29e1899087830f6c6f190e4b738b7a 100644
+index 3559ba14ed82822ddab0a19e9914570a41116a75..1b763e04e2884613ea7f3fba754f39f1e88a9666 100644
 --- a/packages/SystemUI/pods/brightness/src/main/domain/interactor/ScreenBrightnessInteractorImpl.kt
 +++ b/packages/SystemUI/pods/brightness/src/main/domain/interactor/ScreenBrightnessInteractorImpl.kt
-@@ -30,6 +30,7 @@ import kotlinx.coroutines.CoroutineScope
+@@ -26,6 +26,7 @@ import com.android.systemui.dagger.SysUISingleton
+ import com.android.systemui.dagger.qualifiers.Application
+ import com.android.systemui.log.table.TableLogBuffer
+ import javax.inject.Inject
++import kotlin.math.roundToInt
+ import kotlinx.coroutines.CoroutineScope
  import kotlinx.coroutines.flow.Flow
  import kotlinx.coroutines.flow.SharingStarted
- import kotlinx.coroutines.flow.StateFlow
-+import kotlin.math.roundToInt
- import kotlinx.coroutines.flow.combine
- import kotlinx.coroutines.flow.stateIn
-
-@@ -94,12 +95,11 @@ constructor(
+@@ -94,13 +95,12 @@ constructor(
 
      private suspend fun GammaBrightness.toLinearBrightness(): LinearBrightness {
          val bounds = screenBrightnessRepository.getMinMaxLinearBrightness()
-+        // Map the slider to the same fraction of the usable panel range in both directions.
-+        val fraction = (value - minGammaBrightness.value).toFloat() /
-+            (maxGammaBrightness.value - minGammaBrightness.value)
-         return LinearBrightness(
+-        return LinearBrightness(
 -            BrightnessUtils.convertGammaToLinearFloat(
 -                value,
 -                bounds.first.floatValue,
 -                bounds.second.floatValue,
 -            )
-+            bounds.first.floatValue + fraction * (bounds.second.floatValue - bounds.first.floatValue)
-         )
+-        )
++        val span = bounds.second.floatValue - bounds.first.floatValue
++        if (!(span > 0f) || !span.isFinite()) return bounds.first
++        // Map the slider to the same fraction of the usable panel range in both directions.
++        val fraction = (value - minGammaBrightness.value).toFloat() /
++            (maxGammaBrightness.value - minGammaBrightness.value)
++        return LinearBrightness(bounds.first.floatValue + fraction * span)
      }
 
+     private fun GammaBrightness.clamp(): GammaBrightness {
 @@ -111,8 +111,12 @@ constructor(
          min: LinearBrightness,
          max: LinearBrightness,
      ): GammaBrightness {
 +        val span = max.floatValue - min.floatValue
-+        if (span <= 0f || !floatValue.isFinite()) return minGammaBrightness
++        if (!(span > 0f) || !span.isFinite() || !floatValue.isFinite()) return minGammaBrightness
 +        val fraction = ((floatValue - min.floatValue) / span).coerceIn(0f, 1f)
          return GammaBrightness(
 -            BrightnessUtils.convertLinearToGammaFloat(floatValue, min.floatValue, max.floatValue)
@@ -42,7 +134,7 @@ index 3559ba14ed82822ddab0a19e9914570a41116a75..6ba5616fac29e1899087830f6c6f190e
      }
 
 diff --git a/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt b/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt
-index 9f143740c78a1a8ff4c49746262bd1814a4b0e7c..eceebf4bb23268ce56f4f215dd31496ecd15ab67 100644
+index 9f143740c78a1a8ff4c49746262bd1814a4b0e7c..633aeaf070d725fc345ca37b9b8ffb1896bffc17 100644
 --- a/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt
 +++ b/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt
 @@ -30,7 +30,6 @@ import androidx.compose.animation.core.animateFloatAsState
@@ -53,7 +145,45 @@ index 9f143740c78a1a8ff4c49746262bd1814a4b0e7c..eceebf4bb23268ce56f4f215dd31496e
  import androidx.compose.foundation.interaction.DragInteraction
  import androidx.compose.foundation.interaction.MutableInteractionSource
  import androidx.compose.foundation.layout.Box
-@@ -111,10 +110,7 @@ import com.android.systemui.brightness.ui.viewmodel.Drag
+@@ -40,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
+ import androidx.compose.foundation.layout.height
+ import androidx.compose.foundation.layout.size
+ import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.layout.widthIn
+ import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.shape.CornerSize
+ import androidx.compose.material3.ExperimentalMaterial3Api
+@@ -49,11 +49,11 @@ import androidx.compose.material3.IconButton
+ import androidx.compose.material3.MaterialTheme
+ import androidx.compose.material3.Slider
+ import androidx.compose.material3.SliderDefaults
++import androidx.compose.material3.Text
+ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.DisposableEffect
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.ReadOnlyComposable
+-import androidx.compose.runtime.derivedStateOf
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableIntStateOf
+ import androidx.compose.runtime.mutableStateOf
+@@ -80,13 +80,16 @@ import androidx.compose.ui.graphics.painter.BitmapPainter
+ import androidx.compose.ui.graphics.painter.ColorPainter
+ import androidx.compose.ui.graphics.painter.Painter
+ import androidx.compose.ui.input.pointer.pointerInteropFilter
++import androidx.compose.ui.platform.LocalConfiguration
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.colorResource
+ import androidx.compose.ui.res.painterResource
+ import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.clearAndSetSemantics
+ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.semantics.text
+ import androidx.compose.ui.text.AnnotatedString
++import androidx.compose.ui.text.style.TextAlign
+ import androidx.compose.ui.unit.Dp
+ import androidx.compose.ui.unit.DpSize
+ import androidx.compose.ui.unit.LayoutDirection
+@@ -111,13 +114,11 @@ import com.android.systemui.brightness.ui.viewmodel.Drag
  import com.android.systemui.common.shared.colors.SystemUISliderColors
  import com.android.systemui.common.shared.model.Icon
  import com.android.systemui.compose.modifiers.sysuiResTag
@@ -64,7 +194,11 @@ index 9f143740c78a1a8ff4c49746262bd1814a4b0e7c..eceebf4bb23268ce56f4f215dd31496e
  import com.android.systemui.qs.ui.compose.borderOnFocus
  import com.android.systemui.res.R
  import com.android.systemui.util.policy.PolicyRestriction
-@@ -150,18 +146,6 @@ fun BrightnessSlider(
++import java.text.NumberFormat
+ import lineageos.providers.LineageSettings
+ import platform.test.motion.compose.values.MotionTestValueKey
+ import platform.test.motion.compose.values.motionTestValues
+@@ -150,31 +151,16 @@ fun BrightnessSlider(
      val isRestricted = restriction is PolicyRestriction.Restricted
      val contentDescription = stringResource(R.string.accessibility_brightness)
      val interactionSource = remember { MutableInteractionSource() }
@@ -82,8 +216,29 @@ index 9f143740c78a1a8ff4c49746262bd1814a4b0e7c..eceebf4bb23268ce56f4f215dd31496e
 -        }
      val colors = SystemUISliderColors.Defaults
 
-     // The value state is recreated every time gammaValue changes, so we recreate this derivedState
-@@ -248,7 +232,6 @@ fun BrightnessSlider(
+-    // The value state is recreated every time gammaValue changes, so we recreate this derivedState
+-    // We have to use value as that's the value that changes when the user is dragging (gammaValue
+-    // is always the starting value: actual (not temporary) brightness).
+-    val iconRes by
+-        remember(gammaValue, valueRange) {
+-            derivedStateOf {
+-                val percentage =
+-                    (value - valueRange.first) * 100f / (valueRange.last - valueRange.first)
+-                iconResProvider(percentage)
+-            }
+-        }
++    // During a drag, gammaValue still holds the starting value.
++    val span = valueRange.last - valueRange.first
++    val fraction =
++        if (span > 0) ((value - valueRange.first).toFloat() / span).coerceIn(0f, 1f) else 0f
++    val percentFormat = remember(LocalConfiguration.current.locales) {
++        NumberFormat.getPercentInstance()
++    }
++    val iconRes = iconResProvider(fraction * 100f)
+     val context = LocalContext.current
+     val painter: Painter by
+         produceState<Painter>(
+@@ -248,7 +234,6 @@ fun BrightnessSlider(
              onValueChange = {
                  if (enabled) {
                      if (!overriddenByAppState) {
@@ -91,11 +246,143 @@ index 9f143740c78a1a8ff4c49746262bd1814a4b0e7c..eceebf4bb23268ce56f4f215dd31496e
                          value = it.toInt()
                          onDrag(value)
                      }
-@@ -257,7 +240,6 @@ fun BrightnessSlider(
+@@ -257,7 +242,6 @@ fun BrightnessSlider(
              onValueChangeFinished = {
                  if (enabled) {
                      if (!overriddenByAppState) {
 -                        hapticsViewModel.onValueChangeEnded()
                          onStop(value)
                      }
+                 }
+@@ -269,9 +253,7 @@ fun BrightnessSlider(
+                     .semantics(mergeDescendants = true) {
+                         this.text = AnnotatedString(contentDescription)
+                     }
+-                .sliderPercentage {
+-                    (value - valueRange.first).toFloat() / (valueRange.last - valueRange.first)
+-                }
++                .sliderPercentage { fraction }
+                 .thenIf(isRestricted) {
+                     Modifier.clickable {
+                         if (restriction is PolicyRestriction.Restricted) {
+@@ -370,6 +352,16 @@ fun BrightnessSlider(
+         },
+     )
+
++        Spacer(modifier = Modifier.width(6.dp))
++        Text(
++            text = percentFormat.format(fraction.toDouble()),
++            style = MaterialTheme.typography.labelMedium,
++            color = MaterialTheme.colorScheme.onSurface,
++            textAlign = TextAlign.Center,
++            maxLines = 1,
++            softWrap = false,
++            modifier = Modifier.widthIn(min = 42.dp).clearAndSetSemantics {},
++        )
+         if (hasAutoBrightness && showAutoBrightness) {
+             Spacer(modifier = Modifier.width(10.dp))
+             drawAutoBrightnessButton(autoMode = autoMode, onIconClick = onIconClick)
+diff --git a/services/core/java/com/android/server/display/DisplayManagerService.java b/services/core/java/com/android/server/display/DisplayManagerService.java
+index f80e48a5a1e6aa4bdfe7c442d9aae68408476b62..9b46cf63cb5d1116343db12cac6bd82799346015 100644
+--- a/services/core/java/com/android/server/display/DisplayManagerService.java
++++ b/services/core/java/com/android/server/display/DisplayManagerService.java
+@@ -187,7 +187,6 @@ import com.android.internal.annotations.GuardedBy;
+ import com.android.internal.annotations.SystemServerLock;
+ import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.display.BrightnessSynchronizer;
+-import com.android.internal.display.BrightnessUtils;
+ import com.android.internal.foldables.FoldLockSettingAvailabilityProvider;
+ import com.android.internal.os.BackgroundThread;
+ import com.android.internal.util.ArrayUtils;
+@@ -4587,12 +4586,22 @@ public final class DisplayManagerService extends SystemService {
+         return dpc != null && dpc.overrideBrightnessMode(brightnessMode);
+     }
+
++    private static boolean hasValidBrightnessRange(BrightnessInfo info) {
++        return info != null
++                && Float.isFinite(info.brightnessMinimum)
++                && Float.isFinite(info.brightnessMaximum)
++                && info.brightnessMinimum >= PowerManager.BRIGHTNESS_MIN
++                && info.brightnessMaximum <= PowerManager.BRIGHTNESS_MAX
++                && info.brightnessMaximum > info.brightnessMinimum;
++    }
++
+     private void setBrightnessInternal(int displayId, float brightness) {
+-        if (Float.isNaN(brightness)) {
++        if (!Float.isFinite(brightness)) {
+             Slog.w(TAG, "Attempted to set invalid brightness: " + brightness);
+             return;
+         }
+-        MathUtils.constrain(brightness, PowerManager.BRIGHTNESS_MIN, PowerManager.BRIGHTNESS_MAX);
++        brightness = MathUtils.constrain(brightness, PowerManager.BRIGHTNESS_MIN,
++                PowerManager.BRIGHTNESS_MAX);
+         synchronized (mSyncRoot) {
+             DisplayPowerController dpc = getBrightnessControllerLocked(displayId);
+             if (dpc != null) {
+@@ -6128,24 +6137,21 @@ public final class DisplayManagerService extends SystemService {
+             synchronized (mSyncRoot) {
+                 float brightnessFloat;
+                 if (unit == BRIGHTNESS_UNIT_PERCENTAGE) {
+-                    if (value < 0 || value > 100) {
++                    if (!Float.isFinite(value) || value < 0 || value > 100) {
+                         throw new IllegalArgumentException(
+                                 "Attempted to set invalid brightness percentage: " + value + "%");
+                     }
+
+                     BrightnessInfo info = getBrightnessInfoInternal(displayId);
+-                    if (info == null) {
++                    if (!hasValidBrightnessRange(info)) {
+                         Slog.w(TAG,
+-                                "setBrightnessByUnit: no BrightnessInfo for display " + displayId);
++                                "setBrightnessByUnit: invalid BrightnessInfo for display "
++                                        + displayId);
+                         return;
+                     }
+
+-                    // Convert from user-perception to power-linear scale
+-                    float linearBrightness = BrightnessUtils.convertGammaToLinear(value / 100);
+-
+-                    // Interpolate to the range [currentlyAllowedMin, currentlyAllowedMax]
+                     brightnessFloat = MathUtils.lerp(info.brightnessMinimum, info.brightnessMaximum,
+-                            linearBrightness);
++                            value / 100f);
+                 } else if (unit == BRIGHTNESS_UNIT_NITS) {
+                     DisplayPowerController dpc = mDisplayPowerControllers.get(displayId);
+                     if (dpc == null) {
+@@ -6178,30 +6184,24 @@ public final class DisplayManagerService extends SystemService {
+         @Override // Binder call
+         public float getBrightnessByUnit(int displayId, @DisplayManager.BrightnessUnit int unit) {
+             synchronized (mSyncRoot) {
+-                float brightnessFloat = getBrightnessInternal(displayId);
+                 if (unit == BRIGHTNESS_UNIT_PERCENTAGE) {
+                     BrightnessInfo info = getBrightnessInfoInternal(displayId);
+-                    if (info == null) {
++                    if (!hasValidBrightnessRange(info) || !Float.isFinite(info.brightness)) {
+                         Slog.w(TAG,
+-                                "getBrightnessByUnit: no BrightnessInfo for display "
++                                "getBrightnessByUnit: invalid BrightnessInfo for display "
+                                         + displayId);
+                         return PowerManager.BRIGHTNESS_INVALID;
+                     }
+-                    float normalizedBrightness = MathUtils.norm(info.brightnessMinimum,
+-                            info.brightnessMaximum, brightnessFloat);
+-
+-                    // Convert from power-linear scale to user-perception
+-                    float gammaBrightness = BrightnessUtils.convertLinearToGamma(
+-                            normalizedBrightness);
+-
+-                    return gammaBrightness * 100;
++                    final float fraction = MathUtils.norm(info.brightnessMinimum,
++                            info.brightnessMaximum, info.brightness);
++                    return MathUtils.constrain(fraction, 0f, 1f) * 100f;
+                 } else if (unit == BRIGHTNESS_UNIT_NITS) {
+                     DisplayPowerController dpc = mDisplayPowerControllers.get(displayId);
+                     if (dpc == null) {
+                         throw new IllegalArgumentException(
+                                 "No DisplayPowerController for display " + displayId);
+                     }
+-                    return dpc.convertToAdjustedNits(brightnessFloat);
++                    return dpc.convertToAdjustedNits(getBrightnessInternal(displayId));
+                 } else {
+                     throw new IllegalArgumentException("Invalid brightness unit: " + unit);
                  }

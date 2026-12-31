@@ -1,0 +1,146 @@
+diff --git a/res/drawable/ic_revanta_ram_expansion.xml b/res/drawable/ic_revanta_ram_expansion.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..2495f1e7a0b639a37cbd15af82a8b8089255257f
+--- /dev/null
++++ b/res/drawable/ic_revanta_ram_expansion.xml
+@@ -0,0 +1,18 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24"
++    android:tint="?android:attr/colorControlNormal">
++    <path
++        android:fillColor="@android:color/white"
++        android:fillType="evenOdd"
++        android:pathData="M4,5H20Q22,5 22,7V15Q22,17 20,17H4Q2,17 2,15V7Q2,5 4,5Z
++                          M4,7H20V15H4Z" />
++    <path
++        android:fillColor="@android:color/white"
++        android:pathData="M6,9h2v4H6z M11,9h2v4h-2z M16,9h2v4h-2z
++                          M5,17h2v2H5z M9,17h2v2H9z M13,17h2v2h-2z M17,17h2v2h-2z" />
++</vector>
+diff --git a/res/values-ko/cm_strings.xml b/res/values-ko/cm_strings.xml
+index 4c53d3ad47374d3a6a3817dd407225364dbd436d..90a81d123f9ed29cd37c19160c2b34a677e5dad9 100644
+--- a/res/values-ko/cm_strings.xml
++++ b/res/values-ko/cm_strings.xml
+@@ -102,4 +102,12 @@
+     <string name="battery_design_capacity_summary">%1$d mAh</string>
+     <string name="battery_maximum_capacity">최대 용량</string>
+     <string name="battery_maximum_capacity_summary">%1$d mAh (%2$d%%)</string>
++
++    <string name="revanta_sound_category_title">오디오 맞춤설정</string>
++    <string name="revanta_dolby_title">Dolby Atmos</string>
++    <string name="revanta_dolby_summary">사운드 프로필을 선택하고 음향 효과를 조절합니다</string>
++    <string name="revanta_volume_steps_title">소리 단계 세분화</string>
++    <string name="revanta_volume_steps_summary">소리 스트림별 단계를 세밀하게 조정합니다</string>
++    <string name="revanta_ram_expansion_title">램 확장 (스왑)</string>
++    <string name="revanta_ram_expansion_summary">ZRAM 스왑 크기 선택 (재부팅 필요)</string>
+ </resources>
+diff --git a/res/values/cm_strings.xml b/res/values/cm_strings.xml
+index 8b8d9ffa1100e072322c8763b0d3da2999726d2b..504630f20fb40a4a840ac5305750a75934b9bba2 100644
+--- a/res/values/cm_strings.xml
++++ b/res/values/cm_strings.xml
+@@ -191,4 +191,13 @@
+     <string name="face_enrolling_close_to_continue">Fold phone during setup</string>
+     <string name="face_enrolling_close_to_continue_description">The phone must be folded to set up or use Face Unlock</string>
+     <string name="face_enrolling_do_it_later">Do it later</string>
++
++    <!-- Revanta sound and system preferences -->
++    <string name="revanta_sound_category_title">Audio customization</string>
++    <string name="revanta_dolby_title">Dolby Atmos</string>
++    <string name="revanta_dolby_summary">Choose a sound profile and adjust audio effects</string>
++    <string name="revanta_volume_steps_title">Volume steps</string>
++    <string name="revanta_volume_steps_summary">Fine-tune volume steps for each stream</string>
++    <string name="revanta_ram_expansion_title">RAM expansion</string>
++    <string name="revanta_ram_expansion_summary">Choose the ZRAM swap size (reboot required)</string>
+ </resources>
+diff --git a/res/xml/sound_settings.xml b/res/xml/sound_settings.xml
+index 2ddbd52e2593d19ce54632047809a9831be6a220..cdf666bf8a61fa2d0581afdc98b3b588efe59e9f 100644
+--- a/res/xml/sound_settings.xml
++++ b/res/xml/sound_settings.xml
+@@ -188,6 +188,36 @@
+             settings:controller="com.android.settings.gestures.PreventRingingParentPreferenceController"/>
+     </PreferenceCategory>
+
++    <PreferenceCategory
++        android:key="revanta_sound_category"
++        android:order="-115"
++        android:title="@string/revanta_sound_category_title">
++
++        <Preference
++            android:key="revanta_dolby"
++            android:order="0"
++            settings:iconSpaceReserved="false"
++            android:title="@string/revanta_dolby_title"
++            android:summary="@string/revanta_dolby_summary">
++            <intent
++                android:action="android.intent.action.MAIN"
++                android:targetPackage="io.github.degreecode.revanta.dolby"
++                android:targetClass="io.github.degreecode.revanta.dolby.DolbyActivity" />
++        </Preference>
++
++        <Preference
++            android:key="revanta_volume_steps"
++            android:order="1"
++            settings:iconSpaceReserved="false"
++            android:title="@string/revanta_volume_steps_title"
++            android:summary="@string/revanta_volume_steps_summary">
++            <intent
++                android:action="android.intent.action.MAIN"
++                android:targetPackage="io.github.degreecode.revanta.tuning"
++                android:targetClass="io.github.degreecode.revanta.tuning.VolumeStepsActivity" />
++        </Preference>
++    </PreferenceCategory>
++
+     <!-- System sounds and vibrations category -->
+     <PreferenceCategory
+         android:key="system_sounds_and_vibrations_category"
+diff --git a/res/xml/system_dashboard_fragment.xml b/res/xml/system_dashboard_fragment.xml
+index 3dae93a4d867d32d3b54bc9c31158b86d480d648..3519899b2785ed35589f37fe4d14b76ad8a5cd9a 100644
+--- a/res/xml/system_dashboard_fragment.xml
++++ b/res/xml/system_dashboard_fragment.xml
+@@ -155,6 +155,18 @@
+         android:order="-350"
+         settings:controller="com.android.settings.widget.SystemAdvancedCategoryController">
+
++        <Preference
++            android:key="revanta_ram_expansion"
++            android:order="-1"
++            android:icon="@drawable/ic_revanta_ram_expansion"
++            android:title="@string/revanta_ram_expansion_title"
++            android:summary="@string/revanta_ram_expansion_summary">
++            <intent
++                android:action="android.intent.action.MAIN"
++                android:targetPackage="io.github.degreecode.revanta.tuning"
++                android:targetClass="io.github.degreecode.revanta.tuning.RamExpansionActivity" />
++        </Preference>
++
+         <com.android.settings.spa.preference.ComposePreference
+             android:key="developer_options"
+             settings:controller="com.android.settings.system.DeveloperOptionsController"/>
+diff --git a/res/xml/system_dashboard_fragment_desktop.xml b/res/xml/system_dashboard_fragment_desktop.xml
+index e0cb8cf38135608304d450d706ee5eac62e28043..38bc9d87c84e8937148f19e22280dd916ca6494c 100644
+--- a/res/xml/system_dashboard_fragment_desktop.xml
++++ b/res/xml/system_dashboard_fragment_desktop.xml
+@@ -121,6 +121,18 @@
+         android:title="@string/advanced_apps"
+         android:order="-350"
+         settings:controller="com.android.settings.widget.SystemAdvancedCategoryController">
++        <Preference
++            android:key="revanta_ram_expansion"
++            android:order="-1"
++            android:icon="@drawable/ic_revanta_ram_expansion"
++            android:title="@string/revanta_ram_expansion_title"
++            android:summary="@string/revanta_ram_expansion_summary">
++            <intent
++                android:action="android.intent.action.MAIN"
++                android:targetPackage="io.github.degreecode.revanta.tuning"
++                android:targetClass="io.github.degreecode.revanta.tuning.RamExpansionActivity" />
++        </Preference>
++
+         <com.android.settings.spa.preference.ComposePreference
+             android:key="developer_options"
+             settings:controller="com.android.settings.system.DeveloperOptionsController"/>

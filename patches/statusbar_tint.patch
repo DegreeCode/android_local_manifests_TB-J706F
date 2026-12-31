@@ -1,0 +1,272 @@
+diff --git a/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt b/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
+index 15bb93fade3285f5a519c3558372c4dd030ed63b..71c7e6894fb5339f507f26240da9aca2def19cdc 100644
+--- a/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
++++ b/packages/SystemUI/src/com/android/systemui/shade/ShadeHeaderController.kt
+@@ -35,7 +35,6 @@ import android.view.ViewGroup
+ import android.view.WindowInsets
+ import android.widget.TextView
+ import androidx.annotation.VisibleForTesting
+-import androidx.compose.foundation.isSystemInDarkTheme
+ import androidx.compose.foundation.layout.wrapContentSize
+ import androidx.compose.runtime.getValue
+ import androidx.compose.ui.Modifier
+@@ -173,6 +172,8 @@ constructor(
+     private var nextAlarmIntent: PendingIntent? = null
+
+     private val showBatteryEstimate = MutableStateFlow(false)
++    private val batteryDarkTheme =
++        MutableStateFlow(android.graphics.Color.luminance(getFgColor()) >= 0.5f)
+
+     private var qsDisabled = false
+     private var visible = false
+@@ -349,6 +350,7 @@ constructor(
+         variableDateViewControllerFactory.create(date as VariableDateView).init()
+
+         val fgColor = getFgColor()
++        batteryDarkTheme.value = android.graphics.Color.luminance(fgColor) >= 0.5f
+         val bgColor = getBgColor()
+
+         iconManager = tintedIconManagerFactory.create(iconContainer, StatusBarLocation.QS)
+@@ -397,7 +399,7 @@ constructor(
+                 PlatformTheme {
+                     id = R.id.battery_meter_composable_view
+                     val showBatteryEstimate by showBatteryEstimate.collectAsStateWithLifecycle()
+-                    val dark = isSystemInDarkTheme()
++                    val darkTheme by batteryDarkTheme.collectAsStateWithLifecycle()
+                     val viewModel =
+                         rememberViewModel(traceName = "UnifiedBattery") {
+                             unifiedBatteryViewModelFactory.create()
+@@ -405,7 +407,7 @@ constructor(
+                     BatteryWithPercent(
+                         modifier = Modifier.wrapContentSize(),
+                         viewModel = viewModel,
+-                        isDarkProvider = { IsAreaDark { dark } },
++                        isDarkProvider = { IsAreaDark { darkTheme } },
+                         showPercent = viewModel.isBatteryPercentSettingEnabled,
+                         showEstimate = showBatteryEstimate,
+                     )
+@@ -496,14 +498,17 @@ constructor(
+     }
+
+     private fun updateColors() {
++        val fgColor = getFgColor()
++        val bgColor = getBgColor()
++        batteryDarkTheme.value = android.graphics.Color.luminance(fgColor) >= 0.5f
+         clock.setTextAppearance(R.style.TextAppearance_QS_Status)
+         date.setTextAppearance(R.style.TextAppearance_QS_Status)
+         mShadeCarrierGroup.updateTextAppearanceAndTint(
+             R.style.TextAppearance_QS_Status,
+-            getFgColor(),
+-            getBgColor(),
++            fgColor,
++            bgColor,
+         )
+-        iconManager.setTint(getFgColor(), getBgColor())
++        iconManager.setTint(fgColor, bgColor)
+     }
+
+     private fun updateCarrierGroupPadding() {
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/notification/icon/ui/viewbinder/StatusBarIconViewBinder.kt b/packages/SystemUI/src/com/android/systemui/statusbar/notification/icon/ui/viewbinder/StatusBarIconViewBinder.kt
+index 124bd2eece36e8cea3e4058a0cc053304cb41db5..4bdc4dacdcc420d4d1539d50f5990853848fe1fa 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/notification/icon/ui/viewbinder/StatusBarIconViewBinder.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/notification/icon/ui/viewbinder/StatusBarIconViewBinder.kt
+@@ -16,6 +16,7 @@
+
+ package com.android.systemui.statusbar.notification.icon.ui.viewbinder
+
++import android.view.View
+ import com.android.app.tracing.traceSection
+ import com.android.internal.util.ContrastColorUtil
+ import com.android.systemui.res.R
+@@ -54,14 +55,27 @@ object StatusBarIconViewBinder {
+         iconColors: Flow<NotificationIconColors>,
+         contrastColorUtil: ContrastColorUtil,
+     ) {
+-        iconColors.collectTracingEach("SBIV#bindIconColors") { colors ->
+-            // Set the icon color
++        var latestColors: NotificationIconColors? = null
++
++        fun applyColors(colors: NotificationIconColors) {
++            val tint = colors.staticDrawableColor(view.viewBoundsOnScreen())
+             val isPreL = java.lang.Boolean.TRUE == view.getTag(R.id.icon_is_pre_L)
+             val isColorized = !isPreL || NotificationUtils.isGrayscale(view, contrastColorUtil)
+-            view.staticDrawableColor =
+-                if (isColorized) colors.staticDrawableColor(view.viewBoundsOnScreen()) else NO_COLOR
+-            // Set the color for the overflow dot
+-            view.setDecorColor(colors.tint)
++            view.staticDrawableColor = if (isColorized) tint else NO_COLOR
++            view.setDecorColor(tint)
++        }
++
++        val listener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
++            latestColors?.let(::applyColors)
++        }
++        view.addOnLayoutChangeListener(listener)
++        try {
++            iconColors.collectTracingEach("SBIV#bindIconColors") { colors ->
++                latestColors = colors
++                applyColors(colors)
++            }
++        } finally {
++            view.removeOnLayoutChangeListener(listener)
+         }
+     }
+ }
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/DarkIconDispatcherImpl.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/DarkIconDispatcherImpl.java
+index 09cf935df8935d7b819245e73b3fd926c2c2f51a..81e74f1a91c54401f2ffeabbe4a3e5d515d5fbcf 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/DarkIconDispatcherImpl.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/DarkIconDispatcherImpl.java
+@@ -174,7 +174,12 @@ public class DarkIconDispatcherImpl implements SysuiDarkIconDispatcher,
+     }
+
+     private void applyIconTint() {
+-        mDarkChangeFlow.setValue(new DarkChange(mTintAreas, mDarkIntensity, mIconTint));
++        // Flow collectors compare successive areas. Do not mutate the previous emission.
++        final ArrayList<Rect> areas = new ArrayList<>(mTintAreas.size());
++        for (Rect area : mTintAreas) {
++            areas.add(new Rect(area));
++        }
++        mDarkChangeFlow.setValue(new DarkChange(areas, mDarkIntensity, mIconTint));
+         for (int i = 0; i < mReceivers.size(); i++) {
+             mReceivers.valueAt(i).onDarkChanged(mTintAreas, mDarkIntensity, mIconTint);
+             mReceivers.valueAt(i).onDarkChangedWithContrast(mTintAreas, mIconTint, mContrastTint);
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/KeyguardStatusBarView.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/KeyguardStatusBarView.java
+index 6c727b4faf5a87f31ca4ffd06eeca7a28cb8d956..a170cfd66359a2cf47ff5e13cc34738eae3b4cc8 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/KeyguardStatusBarView.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/KeyguardStatusBarView.java
+@@ -456,14 +456,12 @@ public class KeyguardStatusBarView extends RelativeLayout {
+         @ColorInt int contrastColor = luminance < 0.5
+                 ? DarkIconDispatcherImpl.DEFAULT_ICON_TINT
+                 : DarkIconDispatcherImpl.DEFAULT_INVERSE_ICON_TINT;
+-        float intensity = textColor == Color.WHITE ? 0 : 1;
++        float intensity = luminance < 0.5f ? 1f : 0f;
+         mCarrierLabel.setTextColor(iconColor);
+
+         TextView userSwitcherName = mUserSwitcherContainer.findViewById(R.id.current_user_name);
+         if (userSwitcherName != null) {
+-            userSwitcherName.setTextColor(Utils.getColorStateListDefaultColor(
+-                    mContext,
+-                    com.android.settingslib.R.color.light_mode_icon_color_single_tone));
++            userSwitcherName.setTextColor(iconColor);
+         }
+
+         if (iconManager != null) {
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/LightBarTransitionsController.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/LightBarTransitionsController.java
+index fab9970ef48a6a78675df911f3b00e21043eb2a6..6a688d19381ea88905017b77ef802d2257d8134e 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/LightBarTransitionsController.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/LightBarTransitionsController.java
+@@ -170,18 +170,21 @@ public class LightBarTransitionsController implements Dumpable {
+
+     /** Call to cleanup the LightBarTransitionsController when done with it. */
+     public void destroy() {
++        mMainHandler.removeCallbacks(mTransitionDeferringDoneRunnable);
++        cancelTintChange();
+         mCommandQueue.removeCallback(mCallback);
+         mStatusBarStateController.removeCallback(mCallback);
+         mGestureNavigationSettingsObserver.unregister();
+     }
+
+     public void saveState(Bundle outState) {
+-        float intensity = mTintAnimator != null && mTintAnimator.isRunning()
++        float intensity = mTintAnimator != null && mTintAnimator.isStarted()
+                 ? mNextDarkIntensity : mDarkIntensity;
+         outState.putFloat(EXTRA_DARK_INTENSITY, intensity);
+     }
+
+     public void restoreState(Bundle savedInstanceState) {
++        cancelTintChange();
+         setIconTintInternal(savedInstanceState.getFloat(EXTRA_DARK_INTENSITY, 0));
+         mNextDarkIntensity = mDarkIntensity;
+     }
+@@ -257,6 +260,7 @@ public class LightBarTransitionsController implements Dumpable {
+     public void setIconsDark(boolean dark, boolean animate) {
+         float tint = dark ? 1.0f : 0.0f;
+         if (!animate) {
++            cancelTintChange();
+             setIconTintInternal(tint);
+             mNextDarkIntensity = tint;
+         } else if (mTransitionPending) {
+@@ -282,14 +286,24 @@ public class LightBarTransitionsController implements Dumpable {
+         mPendingDarkIntensity = darkIntensity;
+     }
+
++    private void cancelTintChange() {
++        mTintChangePending = false;
++        if (mTintAnimator != null) {
++            mTintAnimator.cancel();
++            mTintAnimator = null;
++        }
++    }
++
+     private void animateIconTint(float targetDarkIntensity, long delay,
+             long duration) {
+-        if (mNextDarkIntensity == targetDarkIntensity) {
++        mTintChangePending = false;
++        // isStarted also covers the delay before the first animation frame.
++        if (mNextDarkIntensity == targetDarkIntensity
++                && (mDarkIntensity == targetDarkIntensity
++                        || (mTintAnimator != null && mTintAnimator.isStarted()))) {
+             return;
+         }
+-        if (mTintAnimator != null) {
+-            mTintAnimator.cancel();
+-        }
++        cancelTintChange();
+         mNextDarkIntensity = targetDarkIntensity;
+         mTintAnimator = ValueAnimator.ofFloat(mDarkIntensity, targetDarkIntensity);
+         mTintAnimator.addUpdateListener(
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/composable/BatteryWithPercent.kt b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/composable/BatteryWithPercent.kt
+index dc510ba6dd7f9c8205866ef141f20578188ecd63..6582bfda90d1824035010a7bda037e054a63e25d 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/composable/BatteryWithPercent.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/composable/BatteryWithPercent.kt
+@@ -90,6 +90,7 @@ fun BatteryWithPercent(
+             UnifiedBattery(
+                 viewModel = viewModel,
+                 isDarkProvider = isDarkProvider,
++                boundsOverride = bounds,
+                 modifier = Modifier.height(batteryHeight).wrapContentWidth(),
+             )
+         }
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/composable/UnifiedBattery.kt b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/composable/UnifiedBattery.kt
+index a050bca95609a83d4e75a6b4a2a8128b90a4abd1..b93bea5e2037e458707f71decc5fde04b19bf2b8 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/composable/UnifiedBattery.kt
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/pipeline/battery/ui/composable/UnifiedBattery.kt
+@@ -174,17 +174,19 @@ fun UnifiedBattery(
+     viewModel: BatteryViewModel,
+     isDarkProvider: () -> IsAreaDark,
+     modifier: Modifier,
++    boundsOverride: Rect? = null,
+ ) {
+     var bounds by remember { mutableStateOf(Rect()) }
+
+     val colorProvider = {
+-        if (isDarkProvider().isDarkTheme(bounds)) {
++        if (isDarkProvider().isDarkTheme(boundsOverride ?: bounds)) {
+             viewModel.colorProfile.dark
+         } else {
+             viewModel.colorProfile.light
+         }
+     }
+
++    val iconModifier = modifier.sysuiResTag(BatteryViewModel.TEST_TAG)
+     BatteryLayout(
+         attribution = viewModel.attribution,
+         iconStyleProvider = { viewModel.batteryIconStyle },
+@@ -194,10 +196,13 @@ fun UnifiedBattery(
+         glyphsProvider = { viewModel.glyphList },
+         colorsProvider = colorProvider,
+         modifier =
+-            modifier.sysuiResTag(BatteryViewModel.TEST_TAG).onLayoutRectChanged {
+-                relativeLayoutBounds ->
+-                bounds =
+-                    with(relativeLayoutBounds.boundsInScreen) { Rect(left, top, right, bottom) }
++            if (boundsOverride != null) {
++                iconModifier
++            } else {
++                iconModifier.onLayoutRectChanged { relativeLayoutBounds ->
++                    bounds =
++                        with(relativeLayoutBounds.boundsInScreen) { Rect(left, top, right, bottom) }
++                }
+             },
+         contentDescription = viewModel.contentDescription.load() ?: "",
+     )

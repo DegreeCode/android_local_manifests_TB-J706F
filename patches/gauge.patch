@@ -1,8 +1,176 @@
+diff --git a/aidl/android.hardware.health-service.qti.rc b/aidl/android.hardware.health-service.qti.rc
+index a3b434a1ad49f1cb1108d71fb242c55346b3e963..6706d828534a259ad95bdc2ae3458d7df4147921 100644
+--- a/aidl/android.hardware.health-service.qti.rc
++++ b/aidl/android.hardware.health-service.qti.rc
+@@ -1,7 +1,7 @@
+ service vendor.health-default /vendor/bin/hw/android.hardware.health-service.qti
+     class hal
+     user system
+-    group system
++    group system wakelock
+     capabilities WAKE_ALARM BLOCK_SUSPEND
+     file /dev/kmsg w
+
 diff --git a/aidl/main.cpp b/aidl/main.cpp
-index cd61e8e982b9582d7161f51d73b8f3fa2258f3ef..6cc59801c58368181c98f5e679743a5934bd7410 100644
+index cd61e8e982b9582d7161f51d73b8f3fa2258f3ef..ea1f9177aa9ecd4b6e244ae38802c867ccde65fc 100644
 --- a/aidl/main.cpp
 +++ b/aidl/main.cpp
-@@ -143,6 +143,16 @@ int main(int argc, char** argv) {
+@@ -5,6 +5,16 @@
+
+ #define LOG_TAG "android.hardware.health-service.qti"
+
++#include <chrono>
++#include <cstring>
++#include <fcntl.h>
++#include <sstream>
++#include <string>
++#include <utility>
++
++#include <android-base/chrono_utils.h>
++#include <android-base/file.h>
++#include <android-base/unique_fd.h>
+ #include <android-base/logging.h>
+ #include <android/binder_interface_utils.h>
+ #include <cutils/klog.h>
+@@ -136,6 +146,137 @@ retry:
+     goto retry;
+ }
+
++#ifndef __ANDROID_RECOVERY__
++// Keep charge policy alive through PD resets, even if the battery is full
++// or charging is temporarily inhibited. Only confirmed USB removal stops it.
++class J706FPowerEvents final : public aidl::android::hardware::health::HalHealthLoopCallback {
++  public:
++    explicit J706FPowerEvents(std::shared_ptr<Health> health) : health_(std::move(health)) {}
++
++    void OnInit(HalHealthLoop* loop, healthd_config* config) override {
++        health_->OnInit(loop, config);
++    }
++
++    void OnHeartbeat() override { health_->OnHeartbeat(); }
++
++    void OnHealthInfoChanged(const aidl::android::hardware::health::HealthInfo& info) override {
++        health_->OnHealthInfoChanged(info);
++        online_ = info.chargerUsbOnline || info.chargerAcOnline;
++        refresh_ = true;
++    }
++
++    // Invoked on the health loop only. Its epoll timeout does not wake
++    // a suspended device. Do not add another alarm or block battery updates.
++    int OnPrepareToWait() override {
++        if (!refresh_ && !detaching_ && !stopChecks_) return -1;
++        refresh_ = false;
++        const int present = usbPresent();
++        if (present < 0) {
++            // A missing or unreadable node must never turn off charging policy.
++            detaching_ = false;
++            if (online_) publish(true);
++            refresh_ = true;
++            return 5000;
++        }
++        if (present) {
++            detaching_ = false;
++            return publish(true);
++        }
++        const auto now = android::base::boot_clock::now();
++        if (published_ == 0) {
++            if (!stopChecks_) return -1;
++            return now < deadline_ ? remainingMs(now) : checkStopped();
++        }
++        if (!detaching_) {
++            deadline_ = now + std::chrono::seconds(3);
++            detaching_ = true;
++        }
++        if (now < deadline_) return remainingMs(now);
++        detaching_ = false;
++        return publish(false);
++    }
++
++  private:
++    int remainingMs(android::base::boot_clock::time_point now) const {
++        // Round up so epoll_wait never receives zero for a pending transition.
++        return 1 + std::chrono::duration_cast<std::chrono::milliseconds>(deadline_ - now).count();
++    }
++
++    static int usbPresent() {
++        std::string value;
++        if (!android::base::ReadFileToString("/sys/class/power_supply/usb/present", &value)) {
++            return -1;
++        }
++        if (value == "1\n" || value == "1") return 1;
++        if (value == "0\n" || value == "0") return 0;
++        return -1;
++    }
++
++    int publish(bool attached) {
++        if (published_ == attached) return -1;
++        if (property_set("vendor.j706f.hvdcp.present", attached ? "1" : "0") != 0) {
++            refresh_ = true;
++            return 5000;
++        }
++        published_ = attached;
++        stopChecks_ = attached ? 0 : 5;
++        if (attached) return -1;
++        deadline_ = android::base::boot_clock::now() + std::chrono::milliseconds(300);
++        return 300;
++    }
++
++    // Legacy /sys/power/wake_lock entries outlive the process that wrote
++    // them. Never touch a live service's locks. This loop is the sole
++    // publisher and has just confirmed USBIN is still physically absent.
++    int checkStopped() {
++        char state[PROPERTY_VALUE_MAX]{};
++        property_get("init.svc.vendor.hvdcp_opti", state, "");
++        if (!strcmp(state, "stopped")) {
++            if (releaseOrphans()) {
++                stopChecks_ = 0;
++                return -1;
++            }
++        } else if (!state[0]) {
++            // No instance has been started this boot.
++            stopChecks_ = 0;
++            return -1;
++        }
++        if (--stopChecks_) {
++            deadline_ = android::base::boot_clock::now() + std::chrono::milliseconds(500);
++            return 500;
++        }
++        LOG(WARNING) << "Cannot confirm charge policy shutdown";
++        return -1;
++    }
++
++    static bool releaseOrphans() {
++        std::string active;
++        if (!android::base::ReadFileToString("/sys/power/wake_lock", &active)) return false;
++        std::istringstream names(active);
++        std::string name;
++        bool ok = true;
++        while (names >> name) {
++            // The six names observed on S630601. Never clear unrelated locks.
++            if (name != "CHG_PLCY_MAIN_WL" && name != "CHG_PLCY_CTM_WL" &&
++                name != "CHG_PLCY_HVDCP2_WL" && name != "CHG_PLCY_STD_PD_WL" &&
++                name != "CHG_PLCY_CP_WL" && name != "CHG_PLCY_SOH_WL") continue;
++            android::base::unique_fd fd(open("/sys/power/wake_unlock",
++                                             O_WRONLY | O_CLOEXEC | O_NOFOLLOW));
++            if (fd < 0 || !android::base::WriteStringToFd(name, fd)) ok = false;
++        }
++        return ok;
++    }
++
++    std::shared_ptr<Health> health_;
++    android::base::boot_clock::time_point deadline_{};
++    int published_ = -1;
++    int stopChecks_ = 0;
++    bool refresh_ = true;
++    bool online_ = false;
++    bool detaching_ = false;
++};
++#endif
++
+ int main(int argc, char** argv) {
+ #ifdef __ANDROID_RECOVERY__
+     android::base::InitLogging(argv, android::base::KernelLogger);
+@@ -143,6 +284,16 @@ int main(int argc, char** argv) {
      auto config = std::make_unique<healthd_config>();
      ::android::hardware::health::InitHealthdConfig(config.get());
      qti_healthd_board_init(config.get());
@@ -19,3 +187,17 @@ index cd61e8e982b9582d7161f51d73b8f3fa2258f3ef..6cc59801c58368181c98f5e679743a59
      auto binder = ndk::SharedRefBase::make<Health>(gInstanceName, std::move(config));
 
      if (argc >= 2 && argv[1] == gChargerArg) {
+@@ -156,6 +307,12 @@ int main(int argc, char** argv) {
+         KLOG_INFO(LOG_TAG, "Starting health HAL.");
+     }
+
+-    auto hal_health_loop = std::make_shared<HalHealthLoop>(binder, binder);
++    std::shared_ptr<aidl::android::hardware::health::HalHealthLoopCallback> callback = binder;
++#ifndef __ANDROID_RECOVERY__
++    if (argc < 2 || argv[1] != gChargerArg) {
++        callback = std::make_shared<J706FPowerEvents>(binder);
++    }
++#endif
++    auto hal_health_loop = std::make_shared<HalHealthLoop>(binder, callback);
+     return hal_health_loop->StartLoop();
+ }

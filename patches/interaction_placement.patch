@@ -1,0 +1,36 @@
+diff --git a/power-libperfmgr/aidl/InteractionHandler.cpp b/power-libperfmgr/aidl/InteractionHandler.cpp
+index 439470e22847aa1ed6c3f2d1c1ded18f1b61560b..88183e5a9f4898bb4815bc4e918805464e743398 100644
+--- a/power-libperfmgr/aidl/InteractionHandler.cpp
++++ b/power-libperfmgr/aidl/InteractionHandler.cpp
+@@ -29,6 +29,7 @@
+ #include <utils/Log.h>
+ #include <utils/Trace.h>
+
++#include <algorithm>
+ #include <array>
+ #include <memory>
+
+@@ -165,6 +166,22 @@ void InteractionHandler::Acquire(int32_t duration) {
+     // 1) override property is set OR
+     // 2) InteractionHandler not initialized
+     if (!kDisplayIdleSupport || mState == INTERACTION_STATE_UNINITIALIZED) {
+-        HintManager::GetInstance()->DoHint("INTERACTION", std::chrono::milliseconds(finalDuration));
++        // Keep frequency floors short. Longer flings can request a separate,
++        // lower-priority top-app placement hint on boards that define it.
++        constexpr char kPlacementHint[] = "INTERACTION_PLACEMENT";
++        constexpr int32_t kMaxPlacementMs = 720;
++        auto* hints = HintManager::GetInstance();
++        if (duration < 0) {
++            hints->EndHint("INTERACTION");
++            if (hints->IsHintSupported(kPlacementHint)) {
++                hints->EndHint(kPlacementHint);
++            }
++            return;
++        }
++        if (hints->DoHint("INTERACTION", std::chrono::milliseconds(finalDuration)) &&
++            duration > finalDuration && hints->IsHintSupported(kPlacementHint)) {
++            hints->DoHint(kPlacementHint,
++                          std::chrono::milliseconds(std::min(duration, kMaxPlacementMs)));
++        }
+         return;
+     }

@@ -149,10 +149,24 @@ def main():
         "hardware/qcom-caf/sm8150/display": [HERE / "patches/display.patch"],
         "hardware/qcom-caf/bootctrl": [HERE / "patches/bootctrl.patch"],
         "bootable/recovery": [HERE / "patches/recovery.patch"],
-        "frameworks/base": [HERE / "patches/settingslib.patch", HERE / "patches/brightness.patch",
-                            HERE / "patches/notifications.patch", HERE / "patches/volume_haptics.patch"],
+        "frameworks/av": [HERE / "patches/dms_foundation.patch"],
+        "frameworks/base": [
+            HERE / "patches/settingslib.patch",
+            HERE / "patches/brightness.patch",
+            HERE / "patches/short_buffer_waits.patch",
+            HERE / "patches/adb_discovery.patch",
+            HERE / "patches/notifications.patch",
+            HERE / "patches/volume_haptics.patch",
+            HERE / "patches/statusbar_tint.patch",
+            HERE / "patches/volume_steps.patch",
+        ],
         "packages/apps/Launcher3": [HERE / "patches/launcher_haptics.patch"],
+        "packages/apps/Settings": [
+            HERE / "patches/revanta_settings.patch",
+            HERE / "patches/network_refresh.patch",
+        ],
         "hardware/interfaces": [HERE / "patches/sensors.patch", HERE / "patches/axes.patch"],
+        "hardware/lineage/interfaces": [HERE / "patches/interaction_placement.patch"],
         "vendor/qcom/opensource/healthd-ext": [HERE / "patches/gauge.patch"],
     }
     changes = {name: plan(root / name, files) for name, files in patches.items()}

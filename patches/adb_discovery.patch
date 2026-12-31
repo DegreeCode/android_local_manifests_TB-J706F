@@ -1,0 +1,182 @@
+diff --git a/services/core/java/com/android/server/adb/AdbDebuggingManager.java b/services/core/java/com/android/server/adb/AdbDebuggingManager.java
+index af8523dd855865c6995a6fb2123a10b26d09a080..8996278c196a9580f33f475b0a977629eb5067f4 100644
+--- a/services/core/java/com/android/server/adb/AdbDebuggingManager.java
++++ b/services/core/java/com/android/server/adb/AdbDebuggingManager.java
+@@ -840,6 +840,7 @@ public class AdbDebuggingManager {
+                     Slog.d(TAG, "Received a request to clear the adb authorizations");
+                     mConnectedKeys.clear();
+                     mWifiConnectedKeys.clear();
++                    mAdbdServicesManager.setWifiClientConnected(false);
+                     mAdbKeyStore.deleteKeyStore();
+                     cancelJobToUpdateAdbKeyStore();
+                     // Disconnect all active sessions unless the user opted out through Settings.
+@@ -1115,6 +1116,7 @@ public class AdbDebuggingManager {
+                 case MSG_WIFI_DEVICE_CONNECTED -> {
+                     String key = (String) msg.obj;
+                     if (mWifiConnectedKeys.add(key)) {
++                        mAdbdServicesManager.setWifiClientConnected(true);
+                         sendPairedDevicesToUI(getPairedDevicesForKeys(mAdbKeyStore.getKeys()));
+                         showAdbConnectedNotification(true);
+                     }
+@@ -1125,6 +1127,7 @@ public class AdbDebuggingManager {
+                     if (mWifiConnectedKeys.remove(key)) {
+                         sendPairedDevicesToUI(getPairedDevicesForKeys(mAdbKeyStore.getKeys()));
+                         if (mWifiConnectedKeys.isEmpty()) {
++                            mAdbdServicesManager.setWifiClientConnected(false);
+                             showAdbConnectedNotification(false);
+                         }
+                     }
+@@ -1287,6 +1290,7 @@ public class AdbDebuggingManager {
+             // The TLS server disconnected while we had wireless debugging enabled.
+             // Let's disable it.
+             mWifiConnectedKeys.clear();
++            mAdbdServicesManager.setWifiClientConnected(false);
+             showAdbConnectedNotification(false);
+             sendServerConnectionState(false, port);
+         }
+diff --git a/services/core/java/com/android/server/adb/AdbdIServicesManager.java b/services/core/java/com/android/server/adb/AdbdIServicesManager.java
+index d4ca52ccc96f6f938b861f94ab7269077938f659..6c065837431a7e3b1af7b3b4e53f02d47ad1713d 100644
+--- a/services/core/java/com/android/server/adb/AdbdIServicesManager.java
++++ b/services/core/java/com/android/server/adb/AdbdIServicesManager.java
+@@ -33,6 +33,9 @@ public interface AdbdIServicesManager {
+     /** Unregister a service with the framework. */
+     void unregisterService(String instanceName, String serviceType);
+
++    /** Called by the debugging handler on changes to the Wi-Fi client set. */
++    default void setWifiClientConnected(boolean connected) {}
++
+     /** Unregister all services with the framework. */
+     void unregisterAll();
+
+diff --git a/services/core/java/com/android/server/adb/AdbdServicesManager.java b/services/core/java/com/android/server/adb/AdbdServicesManager.java
+index f2658924923c398f7dac143273ecc75899059f48..d97d542b06df090a930d973138ca8e2ee9ae507a 100644
+--- a/services/core/java/com/android/server/adb/AdbdServicesManager.java
++++ b/services/core/java/com/android/server/adb/AdbdServicesManager.java
+@@ -16,13 +16,18 @@
+
+ package com.android.server.adb;
+
++import android.content.BroadcastReceiver;
+ import android.content.ContentResolver;
+ import android.content.Context;
++import android.content.Intent;
++import android.content.IntentFilter;
+ import android.net.nsd.NsdManager;
+ import android.net.nsd.NsdServiceInfo;
+ import android.net.wifi.WifiManager;
+ import android.os.Handler;
++import android.os.PowerManager;
+ import android.os.SystemProperties;
++import android.os.UserHandle;
+ import android.provider.Settings;
+ import android.util.Slog;
+
+@@ -46,8 +51,19 @@ public class AdbdServicesManager implements AdbdIServicesManager {
+
+     private final ContentResolver mContentResolver;
+
+-    // To make sure the device keep on responding to mDNS probes even if the screen is off.
+     private final WifiManager.MulticastLock mAdbMulticastLock;
++    private final Context mContext;
++    private final PowerManager mPowerManager;
++    private final boolean mCommunication;
++    // Only the communication manager receives these events, serialized on mHandler.
++    private boolean mWifiClientConnected;
++    private boolean mWatchingScreen;
++    private final BroadcastReceiver mScreenReceiver = new BroadcastReceiver() {
++        @Override
++        public void onReceive(Context context, Intent intent) {
++            checkMulticastLock();
++        }
++    };
+
+     /** A RegistrationCallback that does nothing. */
+     private static final NsdManager.RegistrationListener NO_OP =
+@@ -67,6 +83,9 @@ public class AdbdServicesManager implements AdbdIServicesManager {
+
+     AdbdServicesManager(Context context, String purpose, Handler handler) {
+         mHandler = handler;
++        mContext = context;
++        mPowerManager = context.getSystemService(PowerManager.class);
++        mCommunication = "comm".equals(purpose);
+         mNsdManager = context.getSystemService(NsdManager.class);
+         mContentResolver = context.getContentResolver();
+         WifiManager wifiManager =
+@@ -121,6 +140,7 @@ public class AdbdServicesManager implements AdbdIServicesManager {
+             mNsdManager.registerService(serviceInfo, NsdManager.PROTOCOL_DNS_SD, listener);
+         } catch (Exception e) {
+             Slog.e(TAG, "Unable to register " + key, e);
++            if (mCommunication) return;
+         }
+
+         mRegisteredServices.put(key, listener);
+@@ -169,13 +189,50 @@ public class AdbdServicesManager implements AdbdIServicesManager {
+         }
+     }
+
++    @Override
++    public void setWifiClientConnected(boolean connected) {
++        if (!mCommunication || mWifiClientConnected == connected) return;
++        mWifiClientConnected = connected;
++        checkMulticastLock();
++    }
++
++    private boolean canPauseDiscovery() {
++        if (!mCommunication || !mWifiClientConnected || mPowerManager == null
++                || mRegisteredServices.isEmpty()) {
++            return false;
++        }
++        for (AdbdRegistrationListener service : mRegisteredServices.values()) {
++            String type = service.mServiceType;
++            if (!"_adb-tls-connect._tcp".equals(type) && !"_adb-tls-connect._tcp.".equals(type)) {
++                return false;
++            }
++        }
++        return true;
++    }
++
+     private void checkMulticastLock() {
+-        if (mRegisteredServices.isEmpty()) {
+-            Slog.d(TAG, "Released multicast lock");
+-            mAdbMulticastLock.release();
+-        } else {
+-            Slog.d(TAG, "Acquired multicast lock");
++        // A connected host uses unicast TCP. Keeping this broad Wi-Fi lock for
++        // discovery also admits unrelated UDP traffic during suspend. Leave NSD
++        // registered and resume listening for probes on wake or last disconnect.
++        boolean watchScreen = canPauseDiscovery();
++        if (watchScreen != mWatchingScreen) {
++            if (watchScreen) {
++                IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
++                filter.addAction(Intent.ACTION_SCREEN_OFF);
++                mContext.registerReceiverAsUser(
++                        mScreenReceiver, UserHandle.SYSTEM, filter, null, mHandler);
++            } else {
++                mContext.unregisterReceiver(mScreenReceiver);
++            }
++            mWatchingScreen = watchScreen;
++        }
++        boolean needLock = !mRegisteredServices.isEmpty()
++                && (!watchScreen || mPowerManager.isInteractive());
++        if (needLock == mAdbMulticastLock.isHeld()) return;
++        if (needLock) {
+             mAdbMulticastLock.acquire();
++        } else {
++            mAdbMulticastLock.release();
+         }
+     }
+
+@@ -199,5 +256,13 @@ public class AdbdServicesManager implements AdbdIServicesManager {
+         @Override
+         public void onRegistrationFailed(NsdServiceInfo serviceInfo, int errorCode) {
+             Slog.e(TAG, "Failed to register service (err=" + errorCode + "): " + serviceInfo);
++            if (mCommunication) {
++                mHandler.post(() -> {
++                    // A later registration may already have reused the same key.
++                    if (mRegisteredServices.remove(keyForService(mInstanceName, mServiceType), this)) {
++                        checkMulticastLock();
++                    }
++                });
++            }
+             mRegistrationCallback.onRegistrationFailed(serviceInfo, errorCode);
+         }

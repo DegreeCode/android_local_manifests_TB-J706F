@@ -1,0 +1,110 @@
+diff --git a/media/module/foundation/AHandler.cpp b/media/module/foundation/AHandler.cpp
+index d8b0aaf2a3a7edd8494e7dc2cf21fe5f0ee28ef5..6e1b4e36879fc8034ac5e988d8c0cc4550b5270d 100644
+--- a/media/module/foundation/AHandler.cpp
++++ b/media/module/foundation/AHandler.cpp
+@@ -22,6 +22,19 @@
+ #include <media/stagefright/foundation/AMessage.h>
+
++#ifdef J706F_DMS_LEGACY_AHANDLER
++#include <media/stagefright/foundation/ABuffer.h>
++#endif
++
+ namespace android {
+
++#ifdef J706F_DMS_LEGACY_AHANDLER
++// These objects are allocated by the 64-bit ROW client. AMessage is
++// opaque to it and may shrink, but must still fit the original allocation.
++static_assert(sizeof(AHandler) == 0x58);
++static_assert(sizeof(ALooper) == 0xf8);
++static_assert(sizeof(ABuffer) == 0x40);
++static_assert(sizeof(AMessage) <= 0xa40);
++#endif
++
+ void AHandler::deliverMessage(const sp<AMessage> &msg) {
+     setDeliveryStatus(true, msg->what(), ALooper::GetNowUs());
+@@ -41,4 +54,14 @@ void AHandler::deliverMessage(const sp<AMessage> &msg) {
+ }
+
++#ifdef J706F_DMS_LEGACY_AHANDLER
++// Only the new, optional in-flight diagnostics require the extra lock.
++void AHandler::setDeliveryStatus(bool, uint32_t, int64_t) {}
++
++void AHandler::getDeliveryStatus(bool& delivering, uint32_t& what, int64_t& durationUs) {
++    delivering = false;
++    what = 0;
++    durationUs = 0;
++}
++#else
+ void AHandler::setDeliveryStatus(bool delivering, uint32_t what, int64_t startUs) {
+     AutoMutex autoLock(mLock);
+@@ -56,3 +79,5 @@ void AHandler::getDeliveryStatus(bool& delivering, uint32_t& what, int64_t& dura
+ }
+
++#endif
++
+ }  // namespace android
+diff --git a/media/module/foundation/ALooperRoster.cpp b/media/module/foundation/ALooperRoster.cpp
+index daa90be83fa636cc7252b058769efabc2116de84..67ac76783a158ce2db4f8d16bf946d4b102e12f9 100644
+--- a/media/module/foundation/ALooperRoster.cpp
++++ b/media/module/foundation/ALooperRoster.cpp
+@@ -154,5 +154,5 @@ void ALooperRoster::dump(int fd, const Vector<String16>& args) {
+                                "%d, current msg %" PRIu32 ", current msg "
+                                "durationUs %" PRIu64 "",
+-                               handler->mMessageCounter,
++                               static_cast<uint64_t>(handler->mMessageCounter),
+                                deliveringMessages,
+                                currentMessageWhat,
+diff --git a/media/module/foundation/Android.bp b/media/module/foundation/Android.bp
+index edf4cb59e77d4a05b249c2890d29dcb48cf0de79..4b5e32d74d3708540858be394407e95d31268ba6 100644
+--- a/media/module/foundation/Android.bp
++++ b/media/module/foundation/Android.bp
+@@ -143,4 +143,15 @@ cc_library {
+ }
+
++// S630601 DMS embeds the Android 11 AHandler in its EventHandler. Only
++// its private dependency gets this layout. Do not change the platform ABI.
++cc_library_shared {
++    name: "libstagefright_dms_legacy",
++    defaults: ["libstagefright_foundation_defaults"],
++    compile_multilib: "64",
++    host_supported: false,
++    cflags: ["-DJ706F_DMS_LEGACY_AHANDLER"],
++    visibility: ["//vendor:__subpackages__"],
++}
++
+ cc_library_static {
+     name: "libstagefright_foundation_without_imemory",
+diff --git a/media/module/foundation/include/media/stagefright/foundation/AHandler.h b/media/module/foundation/include/media/stagefright/foundation/AHandler.h
+index c9e4f69aa8ddbd840e3d14007b6bb1c8fbfda017..de3611364a0ade80778aa02d868ae3f877273576 100644
+--- a/media/module/foundation/include/media/stagefright/foundation/AHandler.h
++++ b/media/module/foundation/include/media/stagefright/foundation/AHandler.h
+@@ -31,8 +31,12 @@ struct AHandler : public RefBase {
+         : mID(0),
+           mVerboseStats(false),
++#ifdef J706F_DMS_LEGACY_AHANDLER
++          mMessageCounter(0) {
++#else
+           mMessageCounter(0),
+           mDeliveringMessage(false),
+           mCurrentMessageWhat(0),
+           mCurrentMessageStartTimeUs(0){
++#endif
+     }
+
+@@ -70,4 +74,10 @@ private:
+
+     bool mVerboseStats;
++#ifdef J706F_DMS_LEGACY_AHANDLER
++    // The ROW constructor initializes these at +0x2c and +0x30. Its own
++    // fields begin at +0x58, including a DsManager pointer at +0x60.
++    uint32_t mMessageCounter;
++    KeyedVector<uint32_t, uint32_t> mMessages;
++#else
+     uint64_t mMessageCounter;
+     KeyedVector<uint32_t, uint32_t> mMessages;
+@@ -77,4 +87,5 @@ private:
+     uint32_t  mCurrentMessageWhat;
+     int64_t mCurrentMessageStartTimeUs;
++#endif
+
+     void deliverMessage(const sp<AMessage> &msg);

@@ -1,0 +1,80 @@
+diff --git a/src/com/android/settings/network/InternetPreferenceRepository.kt b/src/com/android/settings/network/InternetPreferenceRepository.kt
+index 5e77173f3241079fe76ed1050b8135df8712a81e..b0f7a7164dd9a9189d149695cc21b116c806732a 100644
+--- a/src/com/android/settings/network/InternetPreferenceRepository.kt
++++ b/src/com/android/settings/network/InternetPreferenceRepository.kt
+@@ -37,13 +37,13 @@ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.ExperimentalCoroutinesApi
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.combine
+ import kotlinx.coroutines.flow.conflate
++import kotlinx.coroutines.flow.distinctUntilChanged
+ import kotlinx.coroutines.flow.flatMapLatest
+ import kotlinx.coroutines.flow.flowOf
+ import kotlinx.coroutines.flow.flowOn
+ import kotlinx.coroutines.flow.map
+-import kotlinx.coroutines.flow.onEach
+
+ @OptIn(ExperimentalCoroutinesApi::class)
+ class InternetPreferenceRepository(
+     private val context: Context,
+@@ -57,35 +57,52 @@ class InternetPreferenceRepository(
+ ) {
+
+     data class DisplayInfo(val summary: String, @DrawableRes val iconResId: Int)
+
++    private enum class DisplaySource { WIFI, CELLULAR, ETHERNET, DEFAULT }
++
+     fun displayInfoFlow(): Flow<DisplayInfo> =
+         connectivityRepository
+             .networkCapabilitiesFlow()
+-            .flatMapLatest { capabilities -> capabilities.displayInfoFlow() }
+-            .onEach { Log.d(TAG, "displayInfoFlow: $it") }
++            .map { it.displaySource() }
++            // The Wi-Fi trackers already follow SSID, status and hotspot changes.
++            // Keep them subscribed across signal and bandwidth callbacks.
++            .distinctUntilChanged { previous, current ->
++                previous == DisplaySource.WIFI && current == DisplaySource.WIFI
++            }
++            .flatMapLatest { source ->
++                when (source) {
++                    DisplaySource.WIFI -> wifiDisplayInfoFlow()
++                    DisplaySource.CELLULAR -> cellularDisplayInfoFlow()
++                    DisplaySource.ETHERNET -> ethernetDisplayInfoFlow()
++                    DisplaySource.DEFAULT -> defaultDisplayInfoFlow()
++                }
++            }
+             .conflate()
+             .flowOn(Dispatchers.Default)
++            // Compare the final visible state, including the icon, per collection.
++            // A duplicate would replace the drawable and relayout the network pane.
++            .distinctUntilChanged()
+
+-    private fun NetworkCapabilities.displayInfoFlow(): Flow<DisplayInfo> {
++    private fun NetworkCapabilities.displaySource(): DisplaySource {
+         if (
+             hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                 hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+         ) {
+             val transportInfo = transportInfo
+             if (transportInfo is WifiInfo && transportInfo.isCarrierMerged) {
+                 Log.i(TAG, "Detect a merged carrier Wi-Fi connected.")
+-                return cellularDisplayInfoFlow()
++                return DisplaySource.CELLULAR
+             }
+             for (transportType in transportTypes) {
+                 when (transportType) {
+-                    NetworkCapabilities.TRANSPORT_WIFI -> return wifiDisplayInfoFlow()
+-                    NetworkCapabilities.TRANSPORT_CELLULAR -> return cellularDisplayInfoFlow()
+-                    NetworkCapabilities.TRANSPORT_ETHERNET -> return ethernetDisplayInfoFlow()
++                    NetworkCapabilities.TRANSPORT_WIFI -> return DisplaySource.WIFI
++                    NetworkCapabilities.TRANSPORT_CELLULAR -> return DisplaySource.CELLULAR
++                    NetworkCapabilities.TRANSPORT_ETHERNET -> return DisplaySource.ETHERNET
+                 }
+             }
+         }
+-        return defaultDisplayInfoFlow()
++        return DisplaySource.DEFAULT
+     }
+
+     private fun wifiDisplayInfoFlow() =
+         wifiSummaryRepository.summaryFlow().map { summary ->

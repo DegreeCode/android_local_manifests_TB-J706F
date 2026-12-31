@@ -1,8 +1,8 @@
 diff --git a/hal/audio_hw.c b/hal/audio_hw.c
-index 9367e0b..bdb057e 100644
+index 9367e0b69299f9fb9da2ee5b4c06c7eea40fdeca..ed25d841372f48f653c165d9f4ecccab19822af0 100644
 --- a/hal/audio_hw.c
 +++ b/hal/audio_hw.c
-@@ -1346,6 +1346,55 @@ int disable_audio_route(struct audio_device *adev,
+@@ -1346,6 +1346,91 @@ int disable_audio_route(struct audio_device *adev,
      return 0;
  }
 
@@ -31,34 +31,70 @@ index 9367e0b..bdb057e 100644
 +    }
 +}
 +
++static bool j706f_set_balance(struct mixer_ctl *ctl, bool right)
++{
++    uint8_t bal[4] = {0, right ? 0x40 : 0, 0, 0};
++    uint8_t check[4];
++
++    /* Also submit left (zero) so the driver can mark an unset control. */
++    return mixer_ctl_set_array(ctl, bal, sizeof(bal)) == 0 &&
++           mixer_ctl_get_array(ctl, check, sizeof(check)) == 0 &&
++           !memcmp(check, bal, sizeof(check));
++}
++
 +static void j706f_apply_speaker_rotation(struct audio_device *adev)
 +{
 +    unsigned int right_mask = j706f_rotation_right_mask(s_j706f_rotation);
++    struct mixer_ctl *controls[4];
++    unsigned int previous = 0;
++    bool valid = true;
 +    int i;
 +
 +    if (!adev || !adev->mixer)
 +        return;
 +
++    /* Validate the complete bank before changing any speaker. */
 +    for (i = 0; i < 4; i++) {
 +        char name[64];
-+        struct mixer_ctl *ctl;
-+        uint8_t bal[4] = {0, (uint8_t)((right_mask & (1U << i)) ? 0x40 : 0), 0, 0};
++        uint8_t old[4];
 +
 +        snprintf(name, sizeof(name), "SPK%d DSP1X protection cd CH_BAL", i + 1);
-+        ctl = mixer_get_ctl_by_name(adev->mixer, name);
-+        if (!ctl) {
-+            ALOGW("%s: missing %s", __func__, name);
-+            continue;
++        controls[i] = mixer_get_ctl_by_name(adev->mixer, name);
++        if (!controls[i] || mixer_ctl_get_type(controls[i]) != MIXER_CTL_TYPE_BYTE ||
++            mixer_ctl_get_num_values(controls[i]) != sizeof(old) ||
++            mixer_ctl_get_array(controls[i], old, sizeof(old)) != 0) {
++            ALOGW("%s: cannot read %s", __func__, name);
++            return;
 +        }
-+        if (mixer_ctl_set_array(ctl, bal, sizeof(bal)) < 0)
-+            ALOGW("%s: failed to set %s", __func__, name);
++        if (old[0] || old[2] || old[3] || (old[1] && old[1] != 0x40))
++            valid = false;
++        if (old[1] == 0x40)
++            previous |= 1U << i;
++    }
++    valid = valid && (previous == 0x05 || previous == 0x09 ||
++                      previous == 0x0A || previous == 0x06);
++
++    for (i = 0; i < 4; i++) {
++        bool right = (right_mask & (1U << i)) != 0;
++        if (!j706f_set_balance(controls[i], right) &&
++            !j706f_set_balance(controls[i], right)) {
++            ALOGE("%s: CH_BAL verification failed for SPK%d", __func__, i + 1);
++            if (valid) {
++                /* Roll back a partial rotation, including the failed write. */
++                for (; i >= 0; i--) {
++                    if (!j706f_set_balance(controls[i], (previous & (1U << i)) != 0))
++                        ALOGE("%s: cannot restore SPK%d", __func__, i + 1);
++                }
++            }
++            return;
++        }
 +    }
 +}
 +
  int enable_snd_device(struct audio_device *adev,
                        snd_device_t snd_device)
  {
-@@ -1387,6 +1436,9 @@ int enable_snd_device(struct audio_device *adev,
+@@ -1387,6 +1472,9 @@ int enable_snd_device(struct audio_device *adev,
      audio_extn_dsm_feedback_enable(adev, snd_device, true);
      amplifier_enable_devices(snd_device, true);
 
@@ -68,7 +104,7 @@ index 9367e0b..bdb057e 100644
      if (platform_can_enable_spkr_prot_on_device(snd_device) &&
           audio_extn_spkr_prot_is_enabled()) {
          if (platform_get_spkr_prot_acdb_id(snd_device) < 0) {
-@@ -8856,14 +8908,12 @@ static int adev_set_parameters(struct audio_hw_device *dev, const char *kvpairs)
+@@ -8856,14 +8944,12 @@ static int adev_set_parameters(struct audio_hw_device *dev, const char *kvpairs)
 
      ret = str_parms_get_int(parms, "rotation", &val);
      if (ret >= 0) {
@@ -83,7 +119,7 @@ index 9367e0b..bdb057e 100644
              camera_rotation = CAMERA_ROTATION_INVERT_LANDSCAPE;
              break;
          case 0:
-@@ -8883,8 +8933,12 @@ static int adev_set_parameters(struct audio_hw_device *dev, const char *kvpairs)
+@@ -8883,8 +8969,12 @@ static int adev_set_parameters(struct audio_hw_device *dev, const char *kvpairs)
              //   - set rotation and cache the rotation value
              adev->camera_orientation =
                  (adev->camera_orientation & ~CAMERA_ROTATION_MASK) | camera_rotation;

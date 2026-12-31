@@ -1,0 +1,199 @@
+diff --git a/services/core/java/com/android/server/audio/AudioService.java b/services/core/java/com/android/server/audio/AudioService.java
+index 6a5b5c12d5dbf19d48ea49fc81ebd64d54df9599..a9343f3e64746c6318db6566785c9d5d890b8414 100644
+--- a/services/core/java/com/android/server/audio/AudioService.java
++++ b/services/core/java/com/android/server/audio/AudioService.java
+@@ -710,16 +710,19 @@ public class AudioService extends IAudioService.Stub
+         15, // STREAM_BLUETOOTH_SCO
+         7,  // STREAM_SYSTEM_ENFORCED
+         15, // STREAM_DTMF
+         15, // STREAM_TTS
+         15, // STREAM_ACCESSIBILITY
+         15  // STREAM_ASSISTANT
+     };
+
++    // Keep the stock ranges for saved volumes from before the first override.
++    private final SparseIntArray mStockVolumeSteps = new SparseIntArray();
++
+     /** Minimum volume index values for audio streams */
+     protected static int[] MIN_STREAM_VOLUME = new int[] {
+         1,  // STREAM_VOICE_CALL
+         0,  // STREAM_SYSTEM
+         0,  // STREAM_RING
+         0,  // STREAM_MUSIC
+         1,  // STREAM_ALARM
+         0,  // STREAM_NOTIFICATION
+@@ -1750,16 +1753,24 @@ public class AudioService extends IAudioService.Stub
+                 }
+                 Log.i(TAG, "Stream " + streams[s] + ": using default vol of " + defaultVol);
+                 AudioSystem.DEFAULT_STREAM_VOLUME[streams[s]] = defaultVol;
+             } catch (Resources.NotFoundException e) {
+                 Log.e(TAG, "Error querying default vol for stream type " + streams[s], e);
+             }
+         }
+
++        // Apply Settings.System overrides after the audio policy, properties and resources.
++        configureVolumeSteps(AudioSystem.STREAM_MUSIC, "j706f_vol_steps_music", 60);
++        configureVolumeSteps(AudioSystem.STREAM_ALARM, "j706f_vol_steps_alarm", 30);
++        configureVolumeSteps(AudioSystem.STREAM_RING, "j706f_vol_steps_ring", 30);
++        configureVolumeSteps(AudioSystem.STREAM_NOTIFICATION, "j706f_vol_steps_notification", 30);
++        configureVolumeSteps(AudioSystem.STREAM_VOICE_CALL, "j706f_vol_steps_voice_call", 20);
++        configureVolumeSteps(AudioSystem.STREAM_SYSTEM, "j706f_vol_steps_system", 30);
++
+         if (looper == null) {
+             createAudioSystemThread();
+         } else {
+             mAudioHandler = new AudioHandler(looper);
+         }
+
+         mSoundDoseHelper = new SoundDoseHelper(this, mContext, mAudioHandler, mSettings,
+                 mVolumeController);
+@@ -1840,16 +1851,44 @@ public class AudioService extends IAudioService.Stub
+         mHardeningEnforcer = new HardeningEnforcer(mContext, isPlatformAutomotive(),
+                 mHardeningOverride,
+                 mAppOps,
+                 context.getPackageManager(),
+                 mHardeningLogger,
+                 mPermissionProvider);
+     }
+
++    private void configureVolumeSteps(int stream, String key, int limit) {
++        final int stockMax = MAX_STREAM_VOLUME[stream];
++        if (stockMax <= 0) return;
++        mStockVolumeSteps.put(stream, stockMax);
++        final int userId = (stream == AudioSystem.STREAM_MUSIC && !isPlatformAutomotive())
++                ? UserHandle.USER_SYSTEM : UserHandle.USER_CURRENT;
++        final int requested = mSettings.getSystemIntForUser(mContentResolver, key, UNSET_INDEX,
++                userId);
++        if (requested == UNSET_INDEX) return;
++
++        final int max = Math.max(5, Math.min(requested, limit));
++        if (max == stockMax || max <= MIN_STREAM_VOLUME[stream]) return;
++        MAX_STREAM_VOLUME[stream] = max;
++        final int defaultIndex = AudioSystem.DEFAULT_STREAM_VOLUME[stream];
++        if (defaultIndex != UNSET_INDEX) {
++            AudioSystem.DEFAULT_STREAM_VOLUME[stream] = scaleVolumeSteps(defaultIndex,
++                    MIN_STREAM_VOLUME[stream], stockMax, max);
++        }
++    }
++
++    private static int scaleVolumeSteps(int index, int min, int oldMax, int newMax) {
++        if (oldMax <= min || newMax <= min) return min;
++        final int clamped = Math.max(min, Math.min(oldMax, index));
++        final int scaled = min + Math.round(
++                (clamped - min) * (float) (newMax - min) / (oldMax - min));
++        return Math.max(min, Math.min(newMax, scaled));
++    }
++
+     private boolean isMultiFocus() {
+         ContentResolver cr = mContext.getContentResolver();
+         boolean multiAudioFocusEnabledDefault =
+                 audioFocusDesktop() && mContext.getResources().getBoolean(
+                         com.android.internal.R.bool.config_multi_audio_focus_enabled_default);
+         return Settings.System.getIntForUser(cr, Settings.System.MULTI_AUDIO_FOCUS_ENABLED,
+                 multiAudioFocusEnabledDefault ? 1 : 0, cr.getUserId()) != 0;
+     }
+@@ -10975,31 +11014,60 @@ public class AudioService extends IAudioService.Stub
+                     int index = 10 * AudioSystem.DEFAULT_STREAM_VOLUME[mStreamType];
+                     if (mCameraSoundForced.get()) {
+                         index = mIndexMax;
+                     }
+                     mIndexMap.put(AudioSystem.DEVICE_OUT_DEFAULT, index);
+                     return;
+                 }
+
++                // Aliases share a settings key. Only its owner may migrate the stored levels.
++                final int userId = getVolumePersistenceUserId();
++                final int stockMax = mStockVolumeSteps.get(mStreamType);
++                final boolean ownsLevels = stockMax > 0 && hasValidSettingsName()
++                        && sStreamVolumeAlias.get(mStreamType, -1) == mStreamType;
++                final String appliedKey = "j706f_vol_steps_applied_" + mStreamType;
++                final int appliedMax = ownsLevels ? mSettings.getSystemIntForUser(
++                        mContentResolver, appliedKey, UNSET_INDEX, userId) : UNSET_INDEX;
++                final int newMax = MAX_STREAM_VOLUME[mStreamType];
++                int oldMax = appliedMax > 0 ? appliedMax : stockMax;
++                // Voice call indices are persisted on the wider of the call and SCO ranges.
++                if (mStreamType == AudioSystem.STREAM_VOICE_CALL) {
++                    oldMax = Math.max(oldMax, MAX_STREAM_VOLUME[AudioSystem.STREAM_BLUETOOTH_SCO]);
++                }
++                final int storedMax = mIndexMax / 10;
++                // Several output devices can resolve to the same setting. Read all before writing.
++                final ArrayMap<String, Pair<Integer, Integer>> changes =
++                        ownsLevels && appliedMax != newMax ? new ArrayMap<>() : null;
+                 for (int device : AudioSystem.DEVICE_OUT_ALL_SET) {
+
+                     // retrieve current volume for device
+                     // if no volume stored for current stream and device, use default volume if default
+                     // device, continue otherwise
+                     int defaultIndex = (device == AudioSystem.DEVICE_OUT_DEFAULT) ?
+                             AudioSystem.DEFAULT_STREAM_VOLUME[mStreamType] : -1;
+                     int index;
+                     boolean isMuted = false;
+                     if (!hasValidSettingsName()) {
+                         index = defaultIndex;
+                     } else {
+-                        index = mSettings.getSystemIntForUser(
+-                                mContentResolver, getSettingNameForDevice(device), defaultIndex,
+-                                getVolumePersistenceUserId());
++                        final String name = getSettingNameForDevice(device);
++                        index = mSettings.getSystemIntForUser(mContentResolver, name,
++                                UNSET_INDEX, userId);
++                        if (index == UNSET_INDEX) {
++                            // The constructor has already scaled the default.
++                            index = defaultIndex;
++                        } else if (changes != null && oldMax != storedMax) {
++                            final int scaled = scaleVolumeSteps(index, mIndexMin / 10,
++                                    oldMax, storedMax);
++                            if (scaled != index) {
++                                changes.put(name, new Pair<>(index, scaled));
++                            }
++                            index = scaled;
++                        }
+                         if (isPlatformPc()) {
+                             // TODO(b/475861305): apply mute only for PC until bug is fixed
+                             isMuted = mSettings.getSystemIntForUser(
+                                     mContentResolver, getSettingMuteName(), /*def=*/0,
+                                     getVolumePersistenceUserId()) != 0;
+                         }
+                     }
+                     if (index == -1) {
+@@ -11007,16 +11075,40 @@ public class AudioService extends IAudioService.Stub
+                     }
+
+                     mIndexMap.put(device, getValidIndex(10 * index,
+                             true /*hasModifyAudioSettings*/));
+                     if (isPlatformPc()) {
+                         mIsMuted = isMuted;
+                     }
+                 }
++                if (changes != null) {
++                    persistVolumeSteps(changes, appliedKey, newMax, userId);
++                }
++            }
++        }
++
++        private void persistVolumeSteps(ArrayMap<String, Pair<Integer, Integer>> changes,
++                String appliedKey, int newMax, int userId) {
++            int written = 0;
++            for (; written < changes.size(); written++) {
++                if (!mSettings.putSystemIntForUser(mContentResolver, changes.keyAt(written),
++                        changes.valueAt(written).second, userId)) {
++                    break;
++                }
++            }
++            if (written == changes.size() && mSettings.putSystemIntForUser(
++                    mContentResolver, appliedKey, newMax, userId)) {
++                return;
++            }
++            // A retry must not scale an already migrated device a second time.
++            Slog.w(TAG, "Failed to migrate volume for stream " + mStreamType);
++            for (int i = written - 1; i >= 0; i--) {
++                mSettings.putSystemIntForUser(mContentResolver, changes.keyAt(i),
++                        changes.valueAt(i).first, userId);
+             }
+         }
+
+         /**
+          * Sends the new volume index on the given device to native.
+          *
+          * <p>Make sure the index is consistent with the muting state. When ringMyCar is enabled
+          * will send the non-zero index together with muted state. Otherwise, index 0  will be sent

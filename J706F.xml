@@ -28,15 +28,24 @@
   <extend-project name="LineageOS/android_hardware_qcom_bootctrl" path="hardware/qcom-caf/bootctrl"
                   upstream="refs/heads/lineage-24.0-caf"
                   revision="25092672e644459db328b43fd1c7c57cbff65c91" />
+  <extend-project name="LineageOS/android_frameworks_av" path="frameworks/av"
+                  upstream="refs/heads/lineage-24.0"
+                  revision="a4cbc7eac824fcf845a8115d23b76807e94fa8d3" />
   <extend-project name="LineageOS/android_frameworks_base" path="frameworks/base"
                   upstream="refs/heads/lineage-24.0"
                   revision="a13cf5bff16adc794aabde96c1855f2851fcbd4f" />
+  <extend-project name="LineageOS/android_packages_apps_Settings" path="packages/apps/Settings"
+                  upstream="refs/heads/lineage-24.0"
+                  revision="3e01adbaf64049d4a67ee492739eed8257da0565" />
   <extend-project name="LineageOS/android_packages_apps_Launcher3" path="packages/apps/Launcher3"
                   upstream="refs/heads/lineage-24.0"
                   revision="09d6825267129355be19677e3caf513ba3e7b3ef" />
   <extend-project name="LineageOS/android_hardware_interfaces" path="hardware/interfaces"
                   upstream="refs/heads/lineage-24.0"
                   revision="a0221f11248a924532444fc7de85d41998b9fe1e" />
+  <extend-project name="LineageOS/android_hardware_lineage_interfaces" path="hardware/lineage/interfaces"
+                  upstream="refs/heads/lineage-24.0"
+                  revision="17defbdde35213d2fe2cb64815b128b0b690b10f" />
   <extend-project name="LineageOS/android_bootable_recovery" path="bootable/recovery"
                   upstream="refs/heads/lineage-24.0"
                   revision="c0d862b4094df9890755dee23f05617d5bd37132" />
@@ -45,9 +54,9 @@
                   revision="ce14ba6b64268846c0aea9d50ecd2db2d70ec843" />
   <project path="device/lenovo/J706F" name="android_device_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
-           revision="f929b405f0866bcb9306dd32a234542f410f7967884a97099d12df9387dbd9f2" />
+           revision="58bc2673bab7364c07e008f10fa12b1d4937b9902416e1aa797fe1881d8c07f1" />
   <project path="kernel/lenovo/sm6150" name="android_kernel_lenovo_TB-J706F"
            remote="degreecode-j706f" upstream="refs/heads/next"
-           revision="cf35df607721f572b2cf05424cd6c176deeea7de8fdc035d8b5280a1a4d795f2" />
+           revision="ff44537c7e4777f8963fbe78eeb677d6c9a4e140f9ea54fb96a22ce662c30c7c" />
   <!-- vendor/lenovo/J706F is generated from a local ROW dump by extract-files.py. -->
 </manifest>

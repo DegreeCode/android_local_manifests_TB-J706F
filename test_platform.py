@@ -5,6 +5,7 @@ import re
 import tempfile
 import unittest
 from unittest.mock import patch
+import xml.etree.ElementTree as ET
 
 import prepare
 from apply_platform import apply_all, git, plan
@@ -112,6 +113,22 @@ class PatchFiles(unittest.TestCase):
     def patch(self, name):
         return prepare.HERE / "patches" / name
 
+    def test_dms_foundation_is_a_separate_lp64_variant(self):
+        self.assertIn("frameworks/av", prepare.PLATFORM)
+        self.assertIn('"frameworks/av": [HERE / "patches/dms_foundation.patch"]',
+                      (prepare.HERE / "apply_platform.py").read_text())
+        text = self.patch("dms_foundation.patch").read_text()
+        additions = "\n".join(line[1:] for line in text.splitlines()
+                              if line.startswith("+") and not line.startswith("+++"))
+        self.assertEqual(additions.count("-DJ706F_DMS_LEGACY_AHANDLER"), 1)
+        self.assertIn('name: "libstagefright_dms_legacy"', additions)
+        self.assertIn('compile_multilib: "64"', additions)
+        self.assertIn('defaults: ["libstagefright_foundation_defaults"]', additions)
+        self.assertIn('static_assert(sizeof(AHandler) == 0x58)', additions)
+        self.assertIn("uint32_t mMessageCounter;", additions)
+        self.assertIn("static_cast<uint64_t>(handler->mMessageCounter)", additions)
+        self.assertNotIn("cfi: false", additions)
+
     def test_notification_patch_is_single_clean_diff(self):
         path = self.patch("notifications.patch")
         text = path.read_text()
@@ -130,77 +147,339 @@ class PatchFiles(unittest.TestCase):
             self.assertIn(line + "\n", text)
         self.assertEqual(path.stat().st_mode & 0o777, 0o644)
 
-    def test_brightness_patch_removes_slider_haptics_and_preserves_linear_mapping(self):
-        path = self.patch("brightness.patch")
-        text = path.read_text()
-        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
-        self.assertEqual(text.count("diff --git "), 2)
-        files = [line.removeprefix("diff --git a/").split(" b/")[0]
-                 for line in text.splitlines() if line.startswith("diff --git a/")]
-        self.assertEqual(files, [
+    def framework_diff(self, name, *targets, new_files=()):
+        path = self.patch(name)
+        data = path.read_bytes()
+        self.assertEqual(path.stat().st_mode & 0o7777, 0o644)
+        self.assertEqual(data, data.rstrip() + b"\n")
+        self.assertNotIn(b"\r", data)
+        self.assertNotIn(b"\\ No newline at end of file", data)
+        stats = git(prepare.HERE, "apply", "--numstat", "--whitespace=error-all", path)
+        self.assertEqual([row.split("\t")[2] for row in stats.decode().splitlines()], list(targets))
+        prefix, *sections = data.decode().split("diff --git ")
+        self.assertEqual(prefix, "")
+        self.assertEqual(len(sections), len(targets))
+        for target, section in zip(targets, sections):
+            self.assertTrue(section.startswith(f"a/{target} b/{target}\n"))
+            if target in new_files:
+                self.assertRegex(section, r"\nnew file mode 100644\nindex 0{40}\.\.[0-9a-f]{40}\n")
+                self.assertIn(f"--- /dev/null\n+++ b/{target}\n@@ -0,0 +1,", section)
+                continue
+            self.assertRegex(section, r"\nindex [0-9a-f]{40}\.\.[0-9a-f]{40} 100644\n")
+            self.assertIn(f"--- a/{target}\n+++ b/{target}\n@@ ", section)
+        return sections
+
+    @staticmethod
+    def additions(section):
+        return "\n".join(line[1:].strip() for line in section.splitlines()
+                         if line.startswith("+") and not line.startswith("+++"))
+
+    def test_scoped_interaction_and_wifi_patches(self):
+        script = (prepare.HERE / "apply_platform.py").read_text()
+        self.assertIn("hardware/lineage/interfaces", prepare.PLATFORM)
+        self.assertIn('"hardware/lineage/interfaces": [HERE / "patches/interaction_placement.patch"]',
+                      script)
+        self.framework_diff("interaction_placement.patch",
+                            "power-libperfmgr/aidl/InteractionHandler.cpp")
+        self.assertIn('"patches/adb_discovery.patch"', script)
+        services = "services/core/java/com/android/server/adb/"
+        self.framework_diff("adb_discovery.patch", services + "AdbDebuggingManager.java",
+                            services + "AdbdIServicesManager.java",
+                            services + "AdbdServicesManager.java")
+
+    def test_repeated_release_waits_keep_stock_recovery(self):
+        self.assertIn('"patches/short_buffer_waits.patch"',
+                      (prepare.HERE / "apply_platform.py").read_text())
+        choreographer, root = self.framework_diff(
+            "short_buffer_waits.patch", "core/java/android/view/Choreographer.java",
+            "core/java/android/view/ViewRootImpl.java")
+        code = self.additions(choreographer)
+        for check in ("volatile long mLastFrameIntervalNanos", "mPendingRelease.getAndSet(null)",
+                      "source == mLastReleaseSource", "mConsecutiveWaits + 1 : 1",
+                      "mFrameScheduled && mFPSDivisor == 1",
+                      "frameTimeNanos - mLastNoOffsetFrameTimeNanos",
+                      "durationNanos > interval / 2", "durationNanos >= interval / 6",
+                      "interval < 16_000_000L || interval > 17_000_000L",
+                      "source == null || !scheduled || isRecovering || isStuffed.get()",
+                      "mConsecutiveWaits == 4", "mPendingRelease.set(null)"):
+            self.assertIn(check, code)
+        self.assertNotIn("RecoveryAction.DELAY_FRAME", code)
+        binding = self.additions(root)
+        self.assertIn("final Object releaseSource = new Object()", binding)
+        self.assertIn("choreographer.onWaitForBufferRelease(duration, releaseSource)", binding)
+
+    def test_revanta_settings_entries(self):
+        self.assertIn("packages/apps/Settings", prepare.PLATFORM)
+        script = (prepare.HERE / "apply_platform.py").read_text()
+        entries = script.split('"packages/apps/Settings": [', 1)[1].split("]", 1)[0]
+        self.assertIn('HERE / "patches/revanta_settings.patch"', entries)
+        self.assertIn('HERE / "patches/network_refresh.patch"', entries)
+        self.framework_diff("network_refresh.patch",
+                            "src/com/android/settings/network/InternetPreferenceRepository.kt")
+        drawable = "res/drawable/ic_revanta_ram_expansion.xml"
+        icon, ko, en, sound, system, desktop = self.framework_diff(
+            "revanta_settings.patch", drawable, "res/values-ko/cm_strings.xml", "res/values/cm_strings.xml",
+            "res/xml/sound_settings.xml", "res/xml/system_dashboard_fragment.xml",
+            "res/xml/system_dashboard_fragment_desktop.xml", new_files=(drawable,))
+        android = "{http://schemas.android.com/apk/res/android}"
+        vector = ET.fromstring(self.additions(icon))
+        self.assertEqual(vector.tag, "vector")
+        for axis in ("width", "height"):
+            self.assertEqual(vector.get(android + axis), "24dp")
+        self.assertEqual(vector.get(android + "tint"), "?android:attr/colorControlNormal")
+        self.assertTrue(vector.findall("path"))
+        for path in vector.findall("path"):
+            self.assertTrue(path.get(android + "pathData"))
+        names = lambda block: re.findall(r'<string name="(revanta_\w+)"', self.additions(block))
+        self.assertEqual(len(names(en)), 7)
+        self.assertCountEqual(names(ko), names(en))
+
+        def preference(block):
+            root = ET.fromstring(
+                '<root xmlns:android="http://schemas.android.com/apk/res/android" '
+                'xmlns:settings="http://schemas.android.com/apk/res-auto">'
+                + self.additions(block) + '</root>')
+            self.assertEqual(len(root), 1)
+            return root[0]
+
+        audio = preference(sound)
+        self.assertEqual(audio.tag, "PreferenceCategory")
+        self.assertEqual(audio.get(android + "key"), "revanta_sound_category")
+        self.assertEqual(len(audio.findall(".//intent")), 2)
+        self.assertEqual([row.get(android + "key") for row in audio],
+                         ["revanta_dolby", "revanta_volume_steps"])
+        for row, suffix in zip(audio, ("dolby.DolbyActivity", "tuning.VolumeStepsActivity")):
+            self.assertNotIn(android + "icon", row.attrib)
+            self.assertEqual(row.get("{http://schemas.android.com/apk/res-auto}iconSpaceReserved"), "false")
+            self.assertEqual(row.find("intent").get(android + "targetClass"),
+                             "io.github.degreecode.revanta." + suffix)
+        for block in (system, desktop):
+            ram = preference(block)
+            self.assertEqual(len(ram.findall("intent")), 1)
+            self.assertEqual(ram.get(android + "key"), "revanta_ram_expansion")
+            self.assertEqual(ram.get(android + "icon"), "@drawable/ic_revanta_ram_expansion")
+            self.assertEqual(ram.find("intent").get(android + "targetClass"),
+                             "io.github.degreecode.revanta.tuning.RamExpansionActivity")
+
+    def test_normal_health_loop_gates_hvdcp_on_physical_presence(self):
+        service, section = self.framework_diff("gauge.patch", "aidl/android.hardware.health-service.qti.rc",
+                                               "aidl/main.cpp")
+        self.assertEqual(self.additions(service), "group system wakelock")
+        code = self.additions(section)
+        self.assertIn("config->batteryChargeCounterPath = android::String8(remaining)", code)
+        self.assertIn('"/sys/class/power_supply/usb/present"', code)
+        self.assertNotIn("/usb/online", code)
+        self.assertIn("health_->OnHealthInfoChanged(info)", code)
+        self.assertIn("if (argc < 2 || argv[1] != gChargerArg)", code)
+        self.assertIn("std::make_shared<HalHealthLoop>(binder, callback)", code)
+        self.assertIn('property_set("vendor.j706f.hvdcp.present"', code)
+        self.assertNotRegex(code, r"(?:timerfd_create|usleep|sleep_for|WAKE_ALARM|ctl\.stop)")
+        # No falling edge on a missing node, an input current limit or an
+        # interrupted handshake. Only the confirmed absent path can stop it.
+        wait = code[code.index("int OnPrepareToWait()"):code.index("static int usbPresent()")]
+        self.assertEqual(wait.count("publish(false)"), 1)
+        self.assertRegex(wait, r"(?s)if \(present < 0\).*?return 5000;.*?if \(present\).*?"
+                         r"return publish\(true\);.*?if \(!detaching_\).*?"
+                         r"std::chrono::seconds\(3\).*?if \(now < deadline_\).*?return publish\(false\);")
+        self.assertIn('property_get("init.svc.vendor.hvdcp_opti"', code)
+        self.assertIn('if (!strcmp(state, "stopped")) {\nif (releaseOrphans())', code)
+        self.assertCountEqual(re.findall(r'name != "CHG_PLCY_(\w+)_WL"', code),
+                              ["MAIN", "CTM", "HVDCP2", "STD_PD", "CP", "SOH"])
+
+    def test_brightness_linear_conversion_and_live_percentage(self):
+        core, lib, interactor, slider, display = self.framework_diff(
+            "brightness.patch",
+            "core/java/com/android/internal/display/BrightnessUtils.java",
+            "packages/SettingsLib/DisplayUtils/src/com/android/settingslib/display/BrightnessUtils.java",
             "packages/SystemUI/pods/brightness/src/main/domain/interactor/ScreenBrightnessInteractorImpl.kt",
             "packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt",
-        ])
-        for line in (
-            "+        // Map the slider to the same fraction of the usable panel range in both directions.",
-            "+        val fraction = (value - minGammaBrightness.value).toFloat() /",
-            "+            (maxGammaBrightness.value - minGammaBrightness.value)",
-            "+            bounds.first.floatValue + fraction * (bounds.second.floatValue - bounds.first.floatValue)",
-            "+        val span = max.floatValue - min.floatValue",
-            "+        if (span <= 0f || !floatValue.isFinite()) return minGammaBrightness",
-            "+        val fraction = ((floatValue - min.floatValue) / span).coerceIn(0f, 1f)",
+            "services/core/java/com/android/server/display/DisplayManagerService.java",
+        )
+        for section in (lib, core):
+            self.assertIn('SystemProperties.getBoolean("sys.brightness.disable_gamma_conversion", true)',
+                          self.additions(section))
+        self.assertEqual(self.additions(core).count(
+            "Float.isFinite(val) ? MathUtils.constrain(val, 0f, 1f) : 0f"), 2)
+        settings = self.additions(lib)
+        self.assertEqual(settings.count("max <= min"), 3)
+        self.assertEqual(settings.count("!Float.isFinite(max - min)"), 2)
+        self.assertIn("!Float.isFinite(val)) {\nreturn GAMMA_SPACE_MIN;", settings)
+        self.assertEqual(settings.count("MathUtils.constrain(normalizedVal, 0f, 1f)"), 2)
+        self.assertIn("MathUtils.constrain(MathUtils.norm(min, max, val), 0f, 1f)", settings)
+
+        service = self.additions(display)
+        for fragment in (
+            "brightness = MathUtils.constrain(brightness, PowerManager.BRIGHTNESS_MIN,",
+            "!Float.isFinite(brightness)", "!Float.isFinite(value) || value < 0 || value > 100",
+            "Float.isFinite(info.brightnessMinimum)", "Float.isFinite(info.brightnessMaximum)",
+            "info.brightnessMaximum > info.brightnessMinimum", "value / 100f",
+            "!Float.isFinite(info.brightness)", "MathUtils.norm(info.brightnessMinimum,",
+            "info.brightnessMaximum, info.brightness)", "MathUtils.constrain(fraction, 0f, 1f) * 100f",
         ):
-            self.assertIn(line + "\n", text)
-        split = text.index("diff --git a/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt")
-        slider = text[split:]
-        for line in (
+            self.assertIn(fragment, service)
+        self.assertEqual(service.count("!hasValidBrightnessRange(info)"), 2)
+        self.assertNotIn("BrightnessUtils.convert", service)
+        self.assertIn("-                    float linearBrightness = BrightnessUtils.convertGammaToLinear", display)
+        self.assertIn("-                    float gammaBrightness = BrightnessUtils.convertLinearToGamma", display)
+
+        mapping = self.additions(interactor)
+        self.assertEqual(mapping.count("!(span > 0f) || !span.isFinite()"), 2)
+        self.assertIn("!floatValue.isFinite()) return minGammaBrightness", mapping)
+        self.assertIn("(value - minGammaBrightness.value).toFloat() /", mapping)
+        self.assertIn("bounds.first.floatValue + fraction * span", mapping)
+        self.assertIn("((floatValue - min.floatValue) / span).coerceIn(0f, 1f)", mapping)
+        self.assertIn("(fraction * (maxGammaBrightness.value - minGammaBrightness.value)).roundToInt()", mapping)
+
+        for removed in (
             "-import androidx.compose.foundation.gestures.Orientation",
             "-import com.android.systemui.haptics.slider.SeekableSliderTrackerConfig",
             "-import com.android.systemui.haptics.slider.SliderHapticFeedbackConfig",
             "-import com.android.systemui.lifecycle.rememberViewModel",
             "-    val hapticsViewModel: SliderHapticsViewModel =",
-            "-        rememberViewModel(traceName = \"SliderHapticsViewModel\") {",
+            '-        rememberViewModel(traceName = "SliderHapticsViewModel") {',
             "-            hapticsViewModelFactory.create(",
             "-                        hapticsViewModel.onValueChange(it)",
             "-                        hapticsViewModel.onValueChangeEnded()",
         ):
-            self.assertIn(line + "\n", slider)
-        added = [line for line in slider.splitlines()
-                 if line.startswith("+") and not line.startswith("+++")]
-        self.assertEqual(added, [])
-        self.assertNotIn("-    hapticsViewModelFactory: SliderHapticsViewModel.Factory,", slider)
-        self.assertNotIn("-                        onDrag(value)", slider)
-        self.assertNotIn("-                        onStop(value)", slider)
+            self.assertIn(removed + "\n", slider)
+        live = self.additions(slider)
+        self.assertNotIn("haptic", live.lower())
+        self.assertNotRegex(slider, r"(?m)^-\s*(hapticsViewModelFactory:|onDrag\(|onStop\()")
+        self.assertIn("(value - valueRange.first).toFloat() / span", live)
+        self.assertIn(".sliderPercentage { fraction }", live)
+        self.assertIn("NumberFormat.getPercentInstance()", live)
+        self.assertIn("Text(\ntext = percentFormat.format(fraction.toDouble())", live)
+        self.assertIn("Modifier.widthIn(min = 42.dp).clearAndSetSemantics {}", live)
+        self.assertIn("maxLines = 1,\nsoftWrap = false,", live)
+        self.assertLess(slider.index("text = percentFormat.format"), slider.index("drawAutoBrightnessButton("))
 
-    def test_volume_haptics_patch_disables_both_sliders(self):
-        path = self.patch("volume_haptics.patch")
-        text = path.read_text()
-        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
-        self.assertEqual(text.count("diff --git "), 2)
-        files = [line.removeprefix("diff --git a/").split(" b/")[0]
-                 for line in text.splitlines() if line.startswith("diff --git a/")]
-        self.assertCountEqual(files, [
+    def test_volume_haptics_and_numeric_levels(self):
+        panel, dialog = self.framework_diff(
+            "volume_haptics.patch",
             "packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/volume/ui/composable/VolumeSlider.kt",
             "packages/SystemUI/src/com/android/systemui/volume/dialog/sliders/ui/VolumeDialogSliderViewBinder.kt",
-        ])
-        for line in (
-            "+                    haptics = Haptics.Disabled,",
-            "+        haptics = Haptics.Disabled,",
-            "-                    haptics =",
-            "-                        hapticsViewModelFactory?.let {",
-            "-            Haptics.Enabled(",
-            "-                                    VolumeHapticsConfigsProvider.continuousConfigs(",
-            "-                    VolumeHapticsConfigsProvider.continuousConfigs(SliderHapticFeedbackFilter()),",
+        )
+        for section, model, level in ((panel, "state", "current"), (dialog, "sliderStateModel", "level")):
+            added = self.additions(section)
+            self.assertEqual(added.count("haptics = Haptics.Disabled,"), 1)
+            self.assertNotRegex(added, r"Haptics.Enabled|hapticsViewModelFactory|VolumeHapticsConfigsProvider")
+            self.assertRegex(section, r"(?m)^-\s*Haptics\.Enabled\(")
+            self.assertRegex(section, r"(?m)^-\s*VolumeHapticsConfigsProvider\.continuousConfigs\(")
+            self.assertNotRegex(section, r"(?m)^-\s*(private val )?hapticsViewModelFactory:")
+            self.assertIn("maxLines = 1,\nsoftWrap = false,", added)
+            self.assertIn("import kotlin.math.roundToInt", added)
+            self.assertIn(
+                f"val rawValue = {model}.value\nval valueRange = {model}.valueRange\n"
+                "val valid =\nrawValue.isFinite() &&\n!valueRange.isEmpty() &&\n"
+                "valueRange.start.isFinite() &&\nvalueRange.endInclusive.isFinite()\n"
+                f"val {level} = if (valid) rawValue.coerceIn(valueRange).roundToInt() else 0",
+                added,
+            )
+            self.assertEqual(added.count(".coerceIn("), 1)
+            self.assertIn("val enabled = valid &&", added)
+            self.assertIn("value = if (valid) rawValue else 0f,\n"
+                          "valueRange = if (valid) valueRange else 0f..1f,", added)
+            self.assertIn("isEnabled = enabled,", added)
+        binder = self.additions(dialog)
+        self.assertIn("text = level.toString()", binder)
+        self.assertIn("Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {\n"
+                      "levelLabel()\nslider(Modifier.weight(1f))", binder)
+        self.assertIn("Row(modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {\n"
+                      "slider(Modifier.weight(1f))\nlevelLabel()", binder)
+        self.assertIn("sliderModifier.pointerInput(Unit)", binder)
+        self.assertIn("viewModel.onTouchEvent(awaitPointerEvent())", binder)
+        self.assertIn("viewModel.setStreamVolume(value, true)", binder)
+        label = self.additions(panel)
+        self.assertIn("horizontalArrangement = Arrangement.SpaceBetween", label)
+        self.assertIn("text = state.label", label)
+        self.assertIn("if (state !is SliderState.Empty) {\nVolumeLevel(current, max)", label)
+        self.assertIn("if (!showLabel) {\nVolumeLevel(current, max)", label)
+        self.assertIn("val max = if (valid) valueRange.endInclusive.roundToInt() else 0", label)
+        self.assertIn('text = "$current/$max"', label)
+
+    def test_statusbar_tint_updates_and_bounds(self):
+        ui = "packages/SystemUI/src/com/android/systemui/"
+        bar = ui + "statusbar/"
+        battery = bar + "pipeline/battery/ui/composable/"
+        shade, binder, dispatcher, keyguard, transitions, row, icon = map(self.additions, self.framework_diff(
+            "statusbar_tint.patch",
+            ui + "shade/ShadeHeaderController.kt",
+            bar + "notification/icon/ui/viewbinder/StatusBarIconViewBinder.kt",
+            bar + "phone/DarkIconDispatcherImpl.java",
+            bar + "phone/KeyguardStatusBarView.java",
+            bar + "phone/LightBarTransitionsController.java",
+            battery + "BatteryWithPercent.kt",
+            battery + "UnifiedBattery.kt",
+        ))
+        self.assertIn("for (Rect area : mTintAreas) {\nareas.add(new Rect(area));", dispatcher)
+        self.assertIn("new DarkChange(areas, mDarkIntensity, mIconTint)", dispatcher)
+        self.assertIn("mMainHandler.removeCallbacks(mTransitionDeferringDoneRunnable)", transitions)
+        self.assertIn("mTintAnimator.cancel();\nmTintAnimator = null;", transitions)
+        self.assertEqual(transitions.count("cancelTintChange();"), 4)
+        self.assertEqual(transitions.count("mTintChangePending = false;"), 2)
+        self.assertIn("mDarkIntensity == targetDarkIntensity", transitions)
+        self.assertIn("|| (mTintAnimator != null && mTintAnimator.isStarted())", transitions)
+        self.assertIn("luminance < 0.5f ? 1f : 0f", keyguard)
+        self.assertIn("userSwitcherName.setTextColor(iconColor)", keyguard)
+        self.assertIn("MutableStateFlow(android.graphics.Color.luminance(getFgColor()) >= 0.5f)", shade)
+        self.assertEqual(shade.count("batteryDarkTheme.value = android.graphics.Color.luminance(fgColor) >= 0.5f"), 2)
+        self.assertIn("val darkTheme by batteryDarkTheme.collectAsStateWithLifecycle()", shade)
+        self.assertIn("isDarkProvider = { IsAreaDark { darkTheme } }", shade)
+        self.assertIn("val tint = colors.staticDrawableColor(view.viewBoundsOnScreen())", binder)
+        self.assertIn("view.staticDrawableColor = if (isColorized) tint else NO_COLOR", binder)
+        self.assertIn("view.setDecorColor(tint)", binder)
+        self.assertIn("latestColors?.let(::applyColors)", binder)
+        self.assertIn("view.addOnLayoutChangeListener(listener)\ntry {", binder)
+        self.assertIn("latestColors = colors\napplyColors(colors)", binder)
+        self.assertIn("} finally {\nview.removeOnLayoutChangeListener(listener)", binder)
+        self.assertIn("boundsOverride = bounds,", row)
+        self.assertIn("boundsOverride: Rect? = null,", icon)
+        self.assertIn("isDarkProvider().isDarkTheme(boundsOverride ?: bounds)", icon)
+
+    def test_volume_steps_defaults_and_saved_device_migration(self):
+        audio, = self.framework_diff("volume_steps.patch",
+                                     "services/core/java/com/android/server/audio/AudioService.java")
+        added = self.additions(audio)
+        limits = dict(music=60, alarm=30, ring=30, notification=30, voice_call=20, system=30)
+        self.assertEqual(added.count("configureVolumeSteps(AudioSystem."), len(limits))
+        for stream, limit in limits.items():
+            self.assertIn(f'configureVolumeSteps(AudioSystem.STREAM_{stream.upper()}, '
+                          f'"j706f_vol_steps_{stream}", {limit});', added)
+        self.assertLess(audio.index("DEFAULT_STREAM_VOLUME[streams[s]] = defaultVol;"),
+                        audio.index("configureVolumeSteps(AudioSystem.STREAM_MUSIC"))
+        self.assertLess(audio.index("configureVolumeSteps(AudioSystem.STREAM_SYSTEM"),
+                        audio.index("createAudioSystemThread();"))
+        self.assertIn(
+            "final int userId = (stream == AudioSystem.STREAM_MUSIC && !isPlatformAutomotive())\n"
+            "? UserHandle.USER_SYSTEM : UserHandle.USER_CURRENT;\n"
+            "final int requested = mSettings.getSystemIntForUser(mContentResolver, key, UNSET_INDEX,\n"
+            "userId);", added)
+        self.assertIn(
+            "private static int scaleVolumeSteps(int index, int min, int oldMax, int newMax) {\n"
+            "if (oldMax <= min || newMax <= min) return min;\n"
+            "final int clamped = Math.max(min, Math.min(oldMax, index));\n"
+            "final int scaled = min + Math.round(\n"
+            "(clamped - min) * (float) (newMax - min) / (oldMax - min));\n"
+            "return Math.max(min, Math.min(newMax, scaled));\n}", added)
+        for fragment in (
+            "mStockVolumeSteps.put(stream, stockMax)", "requested == UNSET_INDEX",
+            "Math.max(5, Math.min(requested, limit))", "MAX_STREAM_VOLUME[stream] = max;",
+            "if (defaultIndex != UNSET_INDEX)",
+            "DEFAULT_STREAM_VOLUME[stream] = scaleVolumeSteps(defaultIndex,\nMIN_STREAM_VOLUME[stream], stockMax, max)",
+            "userId = getVolumePersistenceUserId()",
+            "sStreamVolumeAlias.get(mStreamType, -1) == mStreamType",
+            '"j706f_vol_steps_applied_" + mStreamType', "appliedMax > 0 ? appliedMax : stockMax",
+            "Math.max(oldMax, MAX_STREAM_VOLUME[AudioSystem.STREAM_BLUETOOTH_SCO])",
+            "ownsLevels && appliedMax != newMax", "name = getSettingNameForDevice(device)",
+            "if (index == UNSET_INDEX)", "index = defaultIndex;", "oldMax != storedMax",
+            "scaleVolumeSteps(index, mIndexMin / 10,\noldMax, storedMax)",
+            "changes.put(name, new Pair<>(index, scaled))", "index = scaled;",
+            "written == changes.size() && mSettings.putSystemIntForUser(",
+            "mContentResolver, appliedKey, newMax, userId", "changes.valueAt(i).first, userId",
         ):
-            self.assertIn(line + "\n", text)
-        added = [line for line in text.splitlines()
-                 if line.startswith("+") and not line.startswith("+++")]
-        self.assertFalse(any("Haptics.Enabled" in line or "hapticsViewModelFactory" in line
-                             for line in added))
-        self.assertNotIn("-    hapticsViewModelFactory: SliderHapticsViewModel.Factory?,", text)
-        self.assertNotIn("-    private val hapticsViewModelFactory: SliderHapticsViewModel.Factory,", text)
-        self.assertTrue(text.endswith("\n"))
-        self.assertNotIn("\\ No newline at end of file", text)
+            self.assertIn(fragment, added)
+        self.assertLess(added.index("changes.valueAt(written).second, userId"),
+                        added.index("mContentResolver, appliedKey, newMax, userId"))
 
     def test_launcher_haptics_patch_removes_all_apps_haptics(self):
         path = self.patch("launcher_haptics.patch")
@@ -306,6 +585,13 @@ class AudioPatch(unittest.TestCase):
         self.assertIn('"SPK%d DSP1X protection cd CH_BAL"', patch_text)
         self.assertIn("mixer_get_ctl_by_name(adev->mixer, name)", patch_text)
         self.assertIn("mixer_ctl_set_array(ctl, bal, sizeof(bal))", patch_text)
+        self.assertIn("mixer_ctl_get_type(controls[i]) != MIXER_CTL_TYPE_BYTE", patch_text)
+        self.assertIn("mixer_ctl_get_num_values(controls[i]) != sizeof(old)", patch_text)
+        self.assertIn("mixer_ctl_get_array(ctl, check, sizeof(check))", patch_text)
+        self.assertIn("!memcmp(check, bal, sizeof(check))", patch_text)
+        self.assertIn("previous & (1U << i)", patch_text)
+        self.assertNotIn("AMP PCM Gain", patch_text)
+        self.assertNotIn("CAL_R", patch_text)
         for pattern in (r"case 0:\s*\+?\s*default:\s*\+?\s*return 0x05;",
                         r"case 90:\s*\+?\s*return 0x09;",
                         r"case 180:\s*\+?\s*return 0x0A;",

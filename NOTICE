@@ -8,6 +8,11 @@ Copyright (C) 2017 The Android Open Source Project. Licensed under Apache-2.0.
 The sensor axis and brightness patches include excerpts from AOSP
 HalProxyCallback.cpp and SystemUI brightness code, Apache-2.0.
 Copyright (C) 2019, 2024, 2025 The Android Open Source Project.
+The framework, media, Settings, SystemUI and power HAL patches include
+Apache-2.0 excerpts from the following projects.
+Copyright (C) 2006, 2010, 2011, 2012, 2014, 2016, 2017, 2018, 2021, 2022, 2023, 2024, 2025, 2026 The Android Open Source Project
+Copyright (C) 2017-2023 The LineageOS Project
+Copyright (C) 2025 crDroid Android Project
 The healthd-ext patch includes excerpts from aidl/main.cpp.
 Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
 SPDX-License-Identifier: BSD-3-Clause-Clear
