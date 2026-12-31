@@ -130,6 +130,106 @@ class PatchFiles(unittest.TestCase):
             self.assertIn(line + "\n", text)
         self.assertEqual(path.stat().st_mode & 0o777, 0o644)
 
+    def test_brightness_patch_removes_slider_haptics_and_preserves_linear_mapping(self):
+        path = self.patch("brightness.patch")
+        text = path.read_text()
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(text.count("diff --git "), 2)
+        files = [line.removeprefix("diff --git a/").split(" b/")[0]
+                 for line in text.splitlines() if line.startswith("diff --git a/")]
+        self.assertEqual(files, [
+            "packages/SystemUI/pods/brightness/src/main/domain/interactor/ScreenBrightnessInteractorImpl.kt",
+            "packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt",
+        ])
+        for line in (
+            "+        // Map the slider to the same fraction of the usable panel range in both directions.",
+            "+        val fraction = (value - minGammaBrightness.value).toFloat() /",
+            "+            (maxGammaBrightness.value - minGammaBrightness.value)",
+            "+            bounds.first.floatValue + fraction * (bounds.second.floatValue - bounds.first.floatValue)",
+            "+        val span = max.floatValue - min.floatValue",
+            "+        if (span <= 0f || !floatValue.isFinite()) return minGammaBrightness",
+            "+        val fraction = ((floatValue - min.floatValue) / span).coerceIn(0f, 1f)",
+        ):
+            self.assertIn(line + "\n", text)
+        split = text.index("diff --git a/packages/SystemUI/src/com/android/systemui/brightness/ui/compose/BrightnessSlider.kt")
+        slider = text[split:]
+        for line in (
+            "-import androidx.compose.foundation.gestures.Orientation",
+            "-import com.android.systemui.haptics.slider.SeekableSliderTrackerConfig",
+            "-import com.android.systemui.haptics.slider.SliderHapticFeedbackConfig",
+            "-import com.android.systemui.lifecycle.rememberViewModel",
+            "-    val hapticsViewModel: SliderHapticsViewModel =",
+            "-        rememberViewModel(traceName = \"SliderHapticsViewModel\") {",
+            "-            hapticsViewModelFactory.create(",
+            "-                        hapticsViewModel.onValueChange(it)",
+            "-                        hapticsViewModel.onValueChangeEnded()",
+        ):
+            self.assertIn(line + "\n", slider)
+        added = [line for line in slider.splitlines()
+                 if line.startswith("+") and not line.startswith("+++")]
+        self.assertEqual(added, [])
+        self.assertNotIn("-    hapticsViewModelFactory: SliderHapticsViewModel.Factory,", slider)
+        self.assertNotIn("-                        onDrag(value)", slider)
+        self.assertNotIn("-                        onStop(value)", slider)
+
+    def test_volume_haptics_patch_disables_both_sliders(self):
+        path = self.patch("volume_haptics.patch")
+        text = path.read_text()
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(text.count("diff --git "), 2)
+        files = [line.removeprefix("diff --git a/").split(" b/")[0]
+                 for line in text.splitlines() if line.startswith("diff --git a/")]
+        self.assertCountEqual(files, [
+            "packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/volume/ui/composable/VolumeSlider.kt",
+            "packages/SystemUI/src/com/android/systemui/volume/dialog/sliders/ui/VolumeDialogSliderViewBinder.kt",
+        ])
+        for line in (
+            "+                    haptics = Haptics.Disabled,",
+            "+        haptics = Haptics.Disabled,",
+            "-                    haptics =",
+            "-                        hapticsViewModelFactory?.let {",
+            "-            Haptics.Enabled(",
+            "-                                    VolumeHapticsConfigsProvider.continuousConfigs(",
+            "-                    VolumeHapticsConfigsProvider.continuousConfigs(SliderHapticFeedbackFilter()),",
+        ):
+            self.assertIn(line + "\n", text)
+        added = [line for line in text.splitlines()
+                 if line.startswith("+") and not line.startswith("+++")]
+        self.assertFalse(any("Haptics.Enabled" in line or "hapticsViewModelFactory" in line
+                             for line in added))
+        self.assertNotIn("-    hapticsViewModelFactory: SliderHapticsViewModel.Factory?,", text)
+        self.assertNotIn("-    private val hapticsViewModelFactory: SliderHapticsViewModel.Factory,", text)
+        self.assertTrue(text.endswith("\n"))
+        self.assertNotIn("\\ No newline at end of file", text)
+
+    def test_launcher_haptics_patch_removes_all_apps_haptics(self):
+        path = self.patch("launcher_haptics.patch")
+        text = path.read_text()
+        self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(text.count("diff --git "), 1)
+        target = "src/com/android/launcher3/allapps/AllAppsTransitionController.java"
+        self.assertTrue(text.startswith(f"diff --git a/{target} b/{target}\n"))
+        for line in (
+            "-import android.view.HapticFeedbackConstants;",
+            "-import com.android.launcher3.Flags;",
+            "-import com.android.launcher3.util.MSDLPlayerWrapper;",
+            "-import com.google.android.msdl.data.model.MSDLToken;",
+            "-    private final MSDLPlayerWrapper mMSDLPlayerWrapper;",
+            "-        mMSDLPlayerWrapper = MSDLPlayerWrapper.INSTANCE.get(mLauncher.getApplicationContext());",
+            "-        // This controls both haptics for tapping on QSB and going to all apps.",
+            "-        if (ALL_APPS.equals(toState) && mLauncher.isInState(NORMAL)) {",
+            "-                    mMSDLPlayerWrapper.playToken(MSDLToken.SWIPE_THRESHOLD_INDICATOR);",
+            "-                    mMSDLPlayerWrapper.playToken(MSDLToken.TAP_HIGH_EMPHASIS);",
+            "-                mLauncher.getAppsView().performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY,",
+            "-                        HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);",
+        ):
+            self.assertIn(line + "\n", text)
+        added = [line for line in text.splitlines()
+                 if line.startswith("+") and not line.startswith("+++")]
+        self.assertEqual(added, [])
+        self.assertTrue(text.endswith("\n"))
+        self.assertNotIn("\\ No newline at end of file", text)
+
     def test_display_patch_only_has_ubwc_usage_flags(self):
         text = self.patch("display.patch").read_text()
         target = "sdm/libs/hwc2/hwc_buffer_allocator.cpp"

@@ -45,6 +45,14 @@ class PlatformTest(unittest.TestCase):
             ET.SubElement(self.base, "project", name=p.get("name"), path=p.get("path"),
                           revision="refs/heads/lineage-24.0")
 
+    def test_launcher3_pin(self):
+        entry = self.local.find("extend-project[@path='packages/apps/Launcher3']")
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry.get("name"), "LineageOS/android_packages_apps_Launcher3")
+        self.assertEqual(entry.get("upstream"), "refs/heads/lineage-24.0")
+        self.assertEqual(entry.get("revision"), "09d6825267129355be19677e3caf513ba3e7b3ef")
+        self.assertIn("packages/apps/Launcher3", prepare.PLATFORM)
+
     def test_override_branch(self):
         prepare.check_platform(self.base, self.local)
 

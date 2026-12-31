@@ -150,7 +150,8 @@ def main():
         "hardware/qcom-caf/bootctrl": [HERE / "patches/bootctrl.patch"],
         "bootable/recovery": [HERE / "patches/recovery.patch"],
         "frameworks/base": [HERE / "patches/settingslib.patch", HERE / "patches/brightness.patch",
-                            HERE / "patches/notifications.patch"],
+                            HERE / "patches/notifications.patch", HERE / "patches/volume_haptics.patch"],
+        "packages/apps/Launcher3": [HERE / "patches/launcher_haptics.patch"],
         "hardware/interfaces": [HERE / "patches/sensors.patch", HERE / "patches/axes.patch"],
         "vendor/qcom/opensource/healthd-ext": [HERE / "patches/gauge.patch"],
     }

@@ -1,0 +1,87 @@
+diff --git a/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/volume/ui/composable/VolumeSlider.kt b/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/volume/ui/composable/VolumeSlider.kt
+index 902b27c6e224c7d72ae3388b579fed6dfa0a07ba..eb7eda2d1c759ba1e277cb0fe5b471ce406fa1cf 100644
+--- a/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/volume/ui/composable/VolumeSlider.kt
++++ b/packages/SystemUI/compose/features/src/com/android/systemui/volume/panel/component/volume/ui/composable/VolumeSlider.kt
+@@ -19,7 +19,6 @@ package com.android.systemui.volume.panel.component.volume.ui.composable
+ import androidx.compose.animation.AnimatedVisibility
+ import androidx.compose.animation.animateContentSize
+ import androidx.compose.foundation.basicMarquee
+-import androidx.compose.foundation.gestures.Orientation
+ import androidx.compose.foundation.layout.Arrangement
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.Row
+@@ -54,7 +53,6 @@ import com.android.systemui.haptics.slider.compose.ui.SliderHapticsViewModel
+ import com.android.systemui.qs.ui.compose.borderOnFocus
+ import com.android.systemui.res.R
+ import com.android.systemui.volume.dialog.sliders.ui.compose.SliderTrack
+-import com.android.systemui.volume.haptics.ui.VolumeHapticsConfigsProvider
+ import com.android.systemui.volume.panel.component.volume.slider.ui.viewmodel.SliderState
+ import com.android.systemui.volume.panel.component.volume.ui.composable.InternalDimensions.SliderTrackRoundedCorner
+ import com.android.systemui.volume.ui.compose.slider.AccessibilityParams
+@@ -175,17 +173,7 @@ fun VolumeSlider(
+                             thumbSize = DpSize(dimensions.thumbWidth, dimensions.thumbHeight),
+                         )
+                     },
+-                    haptics =
+-                        hapticsViewModelFactory?.let {
+-                            Haptics.Enabled(
+-                                hapticsViewModelFactory = it,
+-                                hapticConfigs =
+-                                    VolumeHapticsConfigsProvider.continuousConfigs(
+-                                        state.hapticFilter
+-                                    ),
+-                                orientation = Orientation.Horizontal,
+-                            )
+-                        } ?: Haptics.Disabled,
++                    haptics = Haptics.Disabled,
+                     modifier =
+                         Modifier.weight(1f).height(dimensions.thumbHeight).sysuiResTag(state.label),
+                 )
+diff --git a/packages/SystemUI/src/com/android/systemui/volume/dialog/sliders/ui/VolumeDialogSliderViewBinder.kt b/packages/SystemUI/src/com/android/systemui/volume/dialog/sliders/ui/VolumeDialogSliderViewBinder.kt
+index 3b5a8e93db810891ebd805cb55f1e91ff1d0aa47..bb8e413aa4a216577744f52515993c50dbfff042 100644
+--- a/packages/SystemUI/src/com/android/systemui/volume/dialog/sliders/ui/VolumeDialogSliderViewBinder.kt
++++ b/packages/SystemUI/src/com/android/systemui/volume/dialog/sliders/ui/VolumeDialogSliderViewBinder.kt
+@@ -17,7 +17,6 @@
+ package com.android.systemui.volume.dialog.sliders.ui
+
+ import android.view.View
+-import androidx.compose.foundation.gestures.Orientation
+ import androidx.compose.foundation.interaction.DragInteraction
+ import androidx.compose.foundation.interaction.MutableInteractionSource
+ import androidx.compose.foundation.layout.size
+@@ -38,7 +37,6 @@ import androidx.compose.ui.unit.dp
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.android.compose.theme.PlatformTheme
+ import com.android.systemui.common.ui.compose.Icon
+-import com.android.systemui.haptics.slider.SliderHapticFeedbackFilter
+ import com.android.systemui.haptics.slider.compose.ui.SliderHapticsViewModel
+ import com.android.systemui.res.R
+ import com.android.systemui.volume.dialog.domain.interactor.ExpandedAudioTileDetailsFeatureInteractor
+@@ -46,7 +44,6 @@ import com.android.systemui.volume.dialog.sliders.dagger.VolumeDialogSliderScope
+ import com.android.systemui.volume.dialog.sliders.ui.compose.SliderTrack
+ import com.android.systemui.volume.dialog.sliders.ui.viewmodel.VolumeDialogOverscrollViewModel
+ import com.android.systemui.volume.dialog.sliders.ui.viewmodel.VolumeDialogSliderViewModel
+-import com.android.systemui.volume.haptics.ui.VolumeHapticsConfigsProvider
+ import com.android.systemui.volume.ui.compose.slider.AccessibilityParams
+ import com.android.systemui.volume.ui.compose.slider.Haptics
+ import com.android.systemui.volume.ui.compose.slider.Slider
+@@ -151,18 +148,7 @@ private fun VolumeDialogSlider(
+         isVertical = isVolumeDialogVertical,
+         colors = colors,
+         interactionSource = interactionSource,
+-        haptics =
+-            Haptics.Enabled(
+-                hapticsViewModelFactory = hapticsViewModelFactory,
+-                hapticConfigs =
+-                    VolumeHapticsConfigsProvider.continuousConfigs(SliderHapticFeedbackFilter()),
+-                orientation =
+-                    if (isVolumeDialogVertical) {
+-                        Orientation.Vertical
+-                    } else {
+-                        Orientation.Horizontal
+-                    },
+-            ),
++        haptics = Haptics.Disabled,
+         stepDistance = 1f,
+         track = { sliderState ->
+             SliderTrack(

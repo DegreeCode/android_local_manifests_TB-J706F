@@ -66,8 +66,8 @@ for sideloading initial GApps in Lineage Recovery and preserving them via
 
 ## Offline verification and export
 
-The kernel is Revanta `4.14.357.revanta.2026.12.29`. The ROM uses Clang 12,
-XZ ramdisks and 44 signed modules built for `4.14.357-revanta.2026.12.29`.
+The kernel is Revanta `4.14.357.revanta.2026.12.30`. The ROM uses Clang 12,
+XZ ramdisks and 44 signed modules built for `4.14.357-revanta.2026.12.30`.
 
 Place the device and kernel Git repositories under `$SOURCES` in sibling
 directories named `device` and `kernel`. The required `--base` argument

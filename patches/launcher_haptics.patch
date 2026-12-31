@@ -1,0 +1,73 @@
+diff --git a/src/com/android/launcher3/allapps/AllAppsTransitionController.java b/src/com/android/launcher3/allapps/AllAppsTransitionController.java
+index c55e48acab842105fd2ada3781545c102c8e8da1..407186aeb908f6932d0300a853e4821e160488a7 100644
+--- a/src/com/android/launcher3/allapps/AllAppsTransitionController.java
++++ b/src/com/android/launcher3/allapps/AllAppsTransitionController.java
+@@ -38,7 +38,6 @@ import android.animation.AnimatorListenerAdapter;
+ import android.animation.ObjectAnimator;
+ import android.util.FloatProperty;
+ import android.util.Log;
+-import android.view.HapticFeedbackConstants;
+ import android.view.View;
+ import android.view.animation.Interpolator;
+
+@@ -47,7 +46,6 @@ import androidx.annotation.Nullable;
+
+ import com.android.launcher3.DeviceProfile;
+ import com.android.launcher3.DeviceProfile.OnDeviceProfileChangeListener;
+-import com.android.launcher3.Flags;
+ import com.android.launcher3.Launcher;
+ import com.android.launcher3.LauncherState;
+ import com.android.launcher3.R;
+@@ -56,7 +54,6 @@ import com.android.launcher3.anim.PendingAnimation;
+ import com.android.launcher3.anim.PropertySetter;
+ import com.android.launcher3.statemanager.StateManager.StateHandler;
+ import com.android.launcher3.states.StateAnimationConfig;
+-import com.android.launcher3.util.MSDLPlayerWrapper;
+ import com.android.launcher3.util.MultiPropertyFactory;
+ import com.android.launcher3.util.MultiPropertyFactory.MultiProperty;
+ import com.android.launcher3.util.MultiValueAlpha;
+@@ -64,8 +61,6 @@ import com.android.launcher3.util.ScrollableLayoutManager;
+ import com.android.launcher3.util.Themes;
+ import com.android.launcher3.views.ScrimView;
+
+-import com.google.android.msdl.data.model.MSDLToken;
+-
+ /**
+  * Handles AllApps view transition.
+  * 1) Slides all apps view using direct manipulation
+@@ -126,7 +121,6 @@ public class AllAppsTransitionController
+     private MultiPropertyFactory<View> mAppsViewTranslationY;
+
+     private boolean mHasScaleEffect;
+-    private final MSDLPlayerWrapper mMSDLPlayerWrapper;
+     // Indicates whether this transition should scale the allapps header in addition to its content.
+     private boolean mShouldScaleHeader;
+
+@@ -141,7 +135,6 @@ public class AllAppsTransitionController
+         setShiftRange(dp.getAllAppsProfile().getShiftRange());
+         mAllAppScale.value = 1;
+         mLauncher.addOnDeviceProfileChangeListener(this);
+-        mMSDLPlayerWrapper = MSDLPlayerWrapper.INSTANCE.get(mLauncher.getApplicationContext());
+     }
+
+     public float getShiftRange() {
+@@ -327,19 +320,6 @@ public class AllAppsTransitionController
+         builder.add(anim);
+
+         setAlphas(toState, config, builder);
+-        // This controls both haptics for tapping on QSB and going to all apps.
+-        if (ALL_APPS.equals(toState) && mLauncher.isInState(NORMAL)) {
+-            if (Flags.msdlFeedback()) {
+-                if (config.isUserControlled()) {
+-                    mMSDLPlayerWrapper.playToken(MSDLToken.SWIPE_THRESHOLD_INDICATOR);
+-                } else {
+-                    mMSDLPlayerWrapper.playToken(MSDLToken.TAP_HIGH_EMPHASIS);
+-                }
+-            } else {
+-                mLauncher.getAppsView().performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY,
+-                        HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING);
+-            }
+-        }
+     }
+
+     public Animator createSpringAnimation(float... progressValues) {
