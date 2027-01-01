@@ -1,0 +1,106 @@
+diff --git a/services/core/java/com/android/server/wm/SystemGesturesPointerEventListener.java b/services/core/java/com/android/server/wm/SystemGesturesPointerEventListener.java
+index a83e8c7a28bd5db3269675bf823f6a8bb87927d4..922449d043ae2366a02e538e8da2130365a4ec98 100644
+--- a/services/core/java/com/android/server/wm/SystemGesturesPointerEventListener.java
++++ b/services/core/java/com/android/server/wm/SystemGesturesPointerEventListener.java
+@@ -93,4 +93,76 @@ class SystemGesturesPointerEventListener implements PointerEventListener {
+     private long mLastFlingTime;
+
++    private final ScrollTail mScrollTail = new ScrollTail();
++    private boolean mFlingReported;
++    private float mDensity;
++
++    // Estimate velocity before lift so a delayed UP cannot supply its own evidence.
++    private static final class ScrollTail {
++        private int mMoves = -1;
++        private long mPreviousTime, mAnchorTime, mLastTime;
++        private float mDownY, mPreviousY, mAnchorY, mLastY, mPenultimateY, mMinY, mMaxY;
++
++        void move(long time, float y) {
++            if (time - mLastTime > 150 || !Float.isFinite(y)) mMoves = -1;
++            if (mMoves < 0 || time <= mLastTime) return;
++            if (time - mAnchorTime >= 40) {
++                mPreviousTime = mAnchorTime;
++                mPreviousY = mAnchorY;
++                mAnchorTime = time;
++                mAnchorY = y;
++            }
++            mMinY = Math.min(mMinY, y);
++            mMaxY = Math.max(mMaxY, y);
++            mPenultimateY = mLastY;
++            mLastY = y;
++            mLastTime = time;
++            mMoves++;
++        }
++
++        boolean update(MotionEvent event, float density) {
++            final int action = event.getActionMasked();
++            final long time = event.getEventTime();
++            final float y = event.getY();
++            if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) || event.getPointerCount() != 1
++                    || event.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER || !Float.isFinite(y)
++                    || (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0
++                    || (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_MOVE
++                            && action != MotionEvent.ACTION_UP)) {
++                mMoves = -1;
++                return false;
++            }
++            if (action == MotionEvent.ACTION_DOWN) {
++                mMoves = 0;
++                mPreviousTime = mAnchorTime = mLastTime = time;
++                mDownY = mPreviousY = mAnchorY = mLastY = mMinY = mMaxY = y;
++                return false;
++            }
++            for (int i = 0; i < event.getHistorySize(); i++) {
++                move(event.getHistoricalEventTime(i), event.getHistoricalY(i));
++            }
++            if (action == MotionEvent.ACTION_MOVE) {
++                move(time, y);
++                return false;
++            }
++            final boolean enoughMoves = mMoves >= 3;
++            mMoves = -1;
++            final long age = SystemClock.uptimeMillis() - time;
++            final long gap = time - mLastTime;
++            final long span = mLastTime - mPreviousTime;
++            final float direction = Math.signum(y - mDownY);
++            final float extreme = direction > 0 ? mMaxY : mMinY;
++            final float progress = (y - mLastY) * direction;
++            return enoughMoves && age >= 0 && age <= 80
++                    && gap >= 0 && gap <= 150 && span >= 40 && span <= 150
++                    && density > 0 && Float.isFinite(density)
++                    && Math.abs(y - mDownY) >= 64 * density
++                    && (mLastY - mPreviousY) * direction * 1000 >= 600 * span * density
++                    && (extreme - mLastY) * direction <= 4 * density
++                    && (extreme - y) * direction <= 4 * density
++                    && (y - mPenultimateY) * direction > 0
++                    && (gap < 20 || progress >= Math.max(8 * density, 0.15f * gap * density));
++        }
++    }
++
+     SystemGesturesPointerEventListener(Context context, Handler handler, Callbacks callbacks) {
+         mContext = checkNull("context", context);
+@@ -108,4 +180,5 @@ class SystemGesturesPointerEventListener implements PointerEventListener {
+     void onConfigurationChanged() {
+         final Resources r = mContext.getResources();
++        mDensity = r.getDisplayMetrics().density;
+         final int startThreshold = r.getDimensionPixelSize(
+                 com.android.internal.R.dimen.system_gestures_start_threshold);
+@@ -179,5 +252,12 @@ class SystemGesturesPointerEventListener implements PointerEventListener {
+     public void onPointerEvent(MotionEvent event) {
+         if (mGestureDetector != null && event.isTouchEvent()) {
++            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) mFlingReported = false;
+             mGestureDetector.onTouchEvent(event);
++            if (mScrollTail.update(event, mDensity) && !mFlingReported
++                    && mDownPointers == 1 && mSwipeFireable) {
++                mFlingReported = true;
++                android.os.Trace.instant(android.os.Trace.TRACE_TAG_INPUT, "Scroll tail fallback");
++                mCallbacks.onFling(360);
++            }
+         }
+         switch (event.getActionMasked()) {
+@@ -448,4 +528,5 @@ class SystemGesturesPointerEventListener implements PointerEventListener {
+             }
+             mLastFlingTime = now;
++            mFlingReported = duration > 0;
+             mCallbacks.onFling(duration);
+             return true;

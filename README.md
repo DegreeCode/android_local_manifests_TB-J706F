@@ -67,10 +67,10 @@ for sideloading initial GApps in Lineage Recovery and preserving them via
 
 ## Offline verification and export
 
-`J706F.xml` pins the device tree and the kernel sources for
-[`4.14.357.revanta.2026.12.31`](https://github.com/DegreeCode/android_kernel_lenovo_TB-J706F/tree/4.14.357.revanta.2026.12.31).
-The ROM uses Clang 12, XZ ramdisks and 44 signed modules for
-`4.14.357-revanta.2026.12.31`. Build these modules with the ROM kernel.
+The working trees target `4.14.357.revanta.2026.12.32`. The ROM uses
+Clang 12, XZ ramdisks and 44 signed modules for `4.14.357-revanta.2026.12.32`.
+Build these modules with the ROM kernel. Until the two new revisions are
+committed and pinned, `J706F.xml` still exports the previous pair.
 
 Place the device and kernel Git repositories under `$SOURCES` in sibling
 directories named `device` and `kernel`. The required `--base` argument
@@ -110,21 +110,83 @@ the trace marker `Repeated buffer release waits` together with FrameTimeline
 when testing the two-pane Settings screen. A long dequeue by itself does
 not establish that a release callback fired.
 
-During this recovery only, scheduled batched input uses the current accepted
-vsync. The animation clock keeps the one-frame offset. Check drag cadence
+For periods of 16–17 ms, count the largest positive wait on each tick
+once. Four consecutive ticks from the same surface must include at
+least three waits of one eighth of a period or longer, including the
+last wait. At least one must reach one fifth of a period. The detector
+can request a commit sample after three ticks even if one wait was
+weaker. A second weak wait in the window, a zero or missing wait, or
+conflicting surfaces break the streak. Waits over half a period still
+trigger stock recovery.
+
+Before an optional delay, the candidate window requests a one-shot HWUI
+commit callback. The previous frame must have produced a buffer by its
+deadline and within one refresh period. After three eligible draws on
+the same surface without a timely receipt, discard the wait history.
+Fresh waits can qualify immediately. A pending callback cannot register
+twice, and a late receipt cannot confirm a different draw.
+The UI does not wait for a commit. Relayouts that reuse the same
+`BLASTBufferQueue` keep the probe and any outstanding callback. Detaching
+or replacing the queue starts a fresh probe. A lost callback prevents
+another registration on that queue until the callback completes.
+
+At 60 Hz, a vertical finger drag past touch slop can take an earlier
+path after two consecutive waits from the same window. A move must be
+at most two periods old. The first wait must reach one fifth of a period,
+the second one eighth, and the swap must finish with at least one sixth
+of a period left. Check `Drag buffer release waits` against FrameTimeline.
+The eight-period cooldown starts only when the early probe registers.
+A missed deadline or outstanding callback leaves the opportunity open.
+An unsuccessful early sample leaves the four-wait path intact. Measure
+UI lateness at entry to `ThreadedRenderer.draw()`. A full period spent
+before draw entry blocks speculation for another period. A RenderThread
+wait inside the call does not by itself erase the streak. Skip optional
+delays when the current vsync arrives at least half a frame late.
+
+Scheduled batched input uses the current accepted vsync during short-wait
+recovery. During stock recovery, use that cutoff only for a window with
+one finger down. The animation clock keeps the one-frame offset. Check drag cadence
 separately from fling cadence and confirm that the buffer queue stays short.
 When a window draws eight times without a release wait, four new qualifying
-waits from the same window can trigger another recovery. If the queue stays
-blocked, sixteen consecutive waits can trigger one extra attempt. The two
-paths require at least 24 draws since the last recovery and respect the
-100 ms cumulative delay limit. Check the `Recurrent buffer release waits`
+waits from the same window can trigger another recovery as early as draw
+12. If the queue stays blocked, sixteen consecutive waits can trigger
+one extra attempt after at least 24 draws. On a vertical fling, three uninterrupted
+draws without a reported wait followed by four qualifying waits can
+instead recover once after at least 12 draws. This path requires a
+swap with one sixth of a period to spare within 600 ms of lift.
+Check `Fling refill buffer release waits`. A stock recovery can track
+a moving surface without changing the animation offset or the touch-only
+cutoff. Lifting after an active drag clears pending waits and preserves
+the clean draws needed for refill. Cancellation and reversals beyond
+touch slop discard both. `ACTION_DOWN` clears the touched window's early
+probe cooldown and draw block. Only the recovering window can reset its
+extra-attempt allowance on touch. Active recovery and the cumulative
+100 ms delay limit survive a new touch in any window.
+Check the `Recurrent buffer release waits`
 and `Sustained buffer release waits` trace events against actual presentation
 times. A request to recover does not prove that the queue drained.
+
+The system gesture listener requests a single 360 ms fling hint when
+a fast vertical drag ends without a positive standard fling hint.
+It accepts one touchscreen finger, excludes cancellations and edge
+swipes, and processes history from both MOVE and UP. Delivery age must
+be 0–80 ms and no sample gap may exceed 150 ms.
+
+Require at least three moves, 64 dp of total travel and 600 dp/s in
+the direction of travel over a 40–150 ms window ending at the last MOVE.
+The last MOVE and UP must stay within 4 dp of the furthest progress or
+advance beyond it. The tail must advance from the penultimate MOVE to UP.
+For a final gap of at least 20 ms, require at least 8 dp of additional
+movement from the last MOVE and at least 150 dp/s across the gap.
+Check `Scroll tail fallback` against the input and power trace events.
+The hint does not send app gestures or start an animation.
 
 The Lineage power HAL starts a separate hint for longer interactions.
 It retains the top-app scheduling preference and lower frequency limits
 for rendering and composition after the initial boost. Check the 720 ms
-total cap and verify that taps still use only the short hint.
+per-request cap and verify that taps still use only the short hint. The paired
+kernel uses recent colocated CPU work during those windows and GPU busy
+time at low clocks. The device tree selects the SurfaceFlinger phases.
 
 In the network pane, `network_refresh.patch` keeps the Wi-Fi trackers alive
 across consecutive validated Wi-Fi capability callbacks. Settings compares

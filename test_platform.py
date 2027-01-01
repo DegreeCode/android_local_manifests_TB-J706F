@@ -181,6 +181,9 @@ class PatchFiles(unittest.TestCase):
                       script)
         self.framework_diff("interaction_placement.patch",
                             "power-libperfmgr/aidl/InteractionHandler.cpp")
+        self.assertIn('"patches/scroll_tail.patch"', script)
+        self.framework_diff("scroll_tail.patch",
+                            "services/core/java/com/android/server/wm/SystemGesturesPointerEventListener.java")
         self.assertIn('"patches/adb_discovery.patch"', script)
         services = "services/core/java/com/android/server/adb/"
         self.framework_diff("adb_discovery.patch", services + "AdbDebuggingManager.java",
@@ -194,19 +197,20 @@ class PatchFiles(unittest.TestCase):
             "short_buffer_waits.patch", "core/java/android/view/Choreographer.java",
             "core/java/android/view/ViewRootImpl.java")
         code = self.additions(choreographer)
-        for check in ("volatile long mLastFrameIntervalNanos", "mPendingRelease.getAndSet(null)",
-                      "source == mLastReleaseSource", "mConsecutiveWaits + 1 : 1",
-                      "mFrameScheduled && mFPSDivisor == 1",
-                      "frameTimeNanos - mLastNoOffsetFrameTimeNanos",
-                      "durationNanos > interval / 2", "durationNanos >= interval / 6",
-                      "interval < 16_000_000L || interval > 17_000_000L",
-                      "source == null || !scheduled || isRecovering || isStuffed.get()",
-                      "mConsecutiveWaits == 4", "mPendingRelease.set(null)"):
-            self.assertIn(check, code)
+        # Wiring and cross-thread contracts outside the host's simulated frame loop.
+        self.assertIn("volatile long mLastFrameIntervalNanos", code)
+        self.assertIn("volatile long mCommitted", code)
+        self.assertRegex(code, r"synchronized void publishRelease\(")
+        self.assertRegex(code, r"synchronized \w+ consumeRelease\(")
         self.assertNotIn("RecoveryAction.DELAY_FRAME", code)
-        binding = self.additions(root)
-        self.assertIn("final Object releaseSource = new Object()", binding)
-        self.assertIn("choreographer.onWaitForBufferRelease(duration, releaseSource)", binding)
+        self.assertNotIn("scheduleVsync", code)
+        self.assertRegex(choreographer, r"inputVsyncNanos = frameTimeNanos;\n"
+                         r" +frameTimeNanos -= frameIntervalNanos;")
+        self.assertRegex(root, r"duration -> choreographer.onWaitForBufferRelease"
+                         r"\(duration, releaseSource\)")
+        self.assertLess(root.index("noteRootDraw(mReleaseSource, timeNs)"),
+                        root.index("mThreadedRenderer.draw("))
+        self.assertIn("registerRtFrameCallback(mReleaseSource)", root)
 
     def test_revanta_settings_entries(self):
         self.assertIn("packages/apps/Settings", prepare.PLATFORM)

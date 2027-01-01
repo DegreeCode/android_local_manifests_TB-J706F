@@ -1,203 +1,363 @@
 diff --git a/core/java/android/view/Choreographer.java b/core/java/android/view/Choreographer.java
-index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..0b1e21055745f45a1a25e677cc84429e999daa34 100644
+index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..c9f1a71193933b7d720d521f122cb1a5c6d063e7 100644
 --- a/core/java/android/view/Choreographer.java
 +++ b/core/java/android/view/Choreographer.java
-@@ -47,6 +47,7 @@ import com.android.internal.annotations.VisibleForTesting;
- import java.io.PrintWriter;
- import java.util.Locale;
- import java.util.concurrent.atomic.AtomicBoolean;
-+import java.util.concurrent.atomic.AtomicReference;
-
- /**
-  * Coordinates the timing of animations, input and drawing.
-@@ -224,7 +225,8 @@ public final class Choreographer {
-             publicAlternatives = "Use {@link android.view.Display#getRefreshRate} instead")
-     @Deprecated
+@@ -29,2 +29,3 @@ import android.compat.annotation.UnsupportedAppUsage;
+ import android.graphics.FrameInfo;
++import android.graphics.HardwareRenderer;
+ import android.graphics.Insets;
+@@ -226,3 +227,4 @@ public final class Choreographer {
      private long mFrameIntervalNanos;
 -    private long mLastFrameIntervalNanos;
 +    // Also sampled by the renderer's release-wait callback.
 +    private volatile long mLastFrameIntervalNanos;
 
-     private int mFPSDivisor = 1;
-     private final DisplayEventReceiver.VsyncEventData mLastVsyncEventData =
-@@ -247,6 +249,119 @@ public final class Choreographer {
-         // since the scheduled frame delay reduces the number of queued buffers.
-         public AtomicBoolean isStuffed = new AtomicBoolean(false);
+@@ -234,2 +236,99 @@ public final class Choreographer {
 
-+        // A single buffered frame on the J706F can block releases for ~3 ms
-+        // at 60 Hz, below the normal half-frame recovery threshold. Each
-+        // registered root supplies an opaque token, never a reference to a View.
-+        private final AtomicReference<Object> mPendingRelease = new AtomicReference<>();
-+        private Object mLastReleaseSource;
-+        private int mConsecutiveWaits;
-+        // Only the UI thread starts and ends a short-wait recovery.
-+        private boolean mShortWaitRecovery;
-+        private static final Object OTHER_RELEASE = new Object();
-+        private Object mRecoverySource;
-+        private boolean mRootDrew;
-+        private boolean mRearmed;
-+        private boolean mExtraUsed;
-+        private int mClearDraws;
-+        private int mDrawsSinceDelay;
-+        private boolean mReportedPersistent;
++    private static boolean is60Hz(long interval) {
++        return interval >= 16_000_000L && interval <= 17_000_000L;
++    }
 +
-+        // UI-thread evidence of a submitted draw. A quiet sibling or a callback
-+        // without a draw cannot establish that this root drained its queue.
-+        private void noteRootDraw(Object source) {
-+            if (mShortWaitRecovery && source == mRecoverySource) mRootDrew = true;
++    // One token per root surface. Worker callbacks never retain a View or renderer.
++    static final class ReleaseProbe implements HardwareRenderer.FrameDrawingCallback,
++            HardwareRenderer.FrameCommitCallback {
++        private volatile long mCommitted = -1;
++        private long mVsync, mDeadline, mDrawVsync;
++        private long mDragTime, mLiftTime, mNextEarlyProbe, mBlockedUntil;
++        private boolean mFingerDown, mRefillUsed;
++        private float mExtremeY;
++        private int mDirection;
++
++        void invalidate() {
++            mVsync = mDrawVsync = 0;
 +        }
 +
-+        private void noteDelay() {
-+            mRootDrew = false;
-+            mClearDraws = 0;
-+            mDrawsSinceDelay = 0;
-+            mReportedPersistent = false;
-+            mRearmed = false;
-+            clearWaits();
++        boolean touch(int action, float y, int slop, long time) {
++            if (action == MotionEvent.ACTION_DOWN) {
++                mFingerDown = true;
++                mExtremeY = y;
++                mNextEarlyProbe = mBlockedUntil = 0;
++                mDirection = 0;
++                mDragTime = mLiftTime = 0;
++                mRefillUsed = false;
++                return true;
++            }
++            if (action == MotionEvent.ACTION_MOVE && mFingerDown) {
++                if (mDirection == 0) {
++                    if (Math.abs(y - mExtremeY) <= slop) return false;
++                    mDirection = y > mExtremeY ? 1 : -1;
++                    mExtremeY = y;
++                }
++                mDragTime = time;
++                final float advance = (y - mExtremeY) * mDirection;
++                if (advance > 0) mExtremeY = y;
++                if (advance >= -slop) return false;
++                mDirection = -mDirection;
++                mExtremeY = y;
++                return true;
++            }
++            final boolean ended = mFingerDown;
++            mLiftTime = ended && action == MotionEvent.ACTION_UP && mDragTime > 0
++                    && time >= mDragTime && time - mDragTime <= 250_000_000L ? time : 0;
++            mFingerDown = false;
++            mDragTime = 0;
++            return ended;
 +        }
 +
-+        // A repeat uses the existing multi-recovery path for one decision only.
-+        // Leave stock long waits to that path when multi-recovery is enabled.
-+        private boolean checkRecurringWaits(long interval, long elapsed, boolean scheduled,
-+                boolean multi) {
-+            final Object source = mPendingRelease.getAndSet(null);
-+            final boolean drew = mRootDrew;
-+            mRootDrew = false;
-+            if (!scheduled || !drew || interval < 16_000_000L || interval > 17_000_000L
-+                    || elapsed < interval / 2 || elapsed > interval + interval / 2
-+                    || (multi && isStuffed.get())) {
-+                mClearDraws = 0;
-+                clearWaits();
-+                return false;
-+            }
-+            // Leave at least 24 submitted frames between additional interventions.
-+            if (mDrawsSinceDelay < 24) mDrawsSinceDelay++;
-+            if (source == null) {
-+                clearWaits();
-+                if (mClearDraws < 8) mClearDraws++;
-+                if (mClearDraws == 8) {
-+                    mRearmed = true;
-+                    mExtraUsed = false;
-+                }
-+                return false;
-+            }
-+            mClearDraws = 0;
-+            if (source != mRecoverySource) {
-+                clearWaits();
-+                return false;
-+            }
-+            // A second queued buffer may keep the producer blocked even after
-+            // the first drain. Allow one bounded retry, then require clean draws.
-+            final int required = mRearmed ? 4 : 16;
-+            if (mConsecutiveWaits < required) mConsecutiveWaits++;
-+            if (mConsecutiveWaits < required || mDrawsSinceDelay < 24
-+                    || accumulatedDelayNanos + interval > MAX_BUFFER_STUFFING_DELAY_NS) {
-+                return false;
-+            }
-+            if (mExtraUsed) {
-+                if (!mReportedPersistent) {
-+                    Trace.instant(Trace.TRACE_TAG_VIEW, "Persistent buffer release waits");
-+                    mReportedPersistent = true;
-+                }
-+                return false;
-+            }
-+            mExtraUsed = !mRearmed;
-+            Trace.instant(Trace.TRACE_TAG_VIEW,
-+                    mRearmed ? "Recurrent buffer release waits" : "Sustained buffer release waits");
++        boolean afterLift(long vsync) {
++            return mLiftTime > 0 && vsync >= mLiftTime && vsync - mLiftTime <= 600_000_000L;
++        }
++
++        boolean dragging(long vsync, long interval) {
++            return mDragTime > 0 && vsync >= mDragTime && vsync - mDragTime <= 2 * interval;
++        }
++
++        static boolean hasCommitBudget(long vsync, long deadline, long interval, long now) {
++            return now >= vsync && now < deadline && now - vsync < interval;
++        }
++
++        boolean begin(long vsync, long deadline, long interval) {
++            // No second registration if a skipped draw never delivered the first.
++            if (mCommitted == 0 || vsync <= mVsync || deadline <= vsync
++                    || !is60Hz(interval)) return false;
++            mVsync = vsync;
++            mDeadline = Math.min(deadline, vsync + interval);
++            mCommitted = 0;
 +            return true;
 +        }
 +
-+        // RenderThread can report multiple waits per vsync. Count on the UI
-+        // thread and never combine short waits from alternating split panes.
-+        private void checkReleaseWaits(long interval, long elapsed, boolean scheduled) {
-+            final Object source = mPendingRelease.getAndSet(null);
-+            if (source == null || !scheduled || isRecovering || isStuffed.get()
-+                    || source == OTHER_RELEASE
-+                    || interval < 16_000_000L || interval > 17_000_000L
-+                    || elapsed < interval / 2 || elapsed > interval + interval / 2) {
-+                clearWaits();
-+                return;
++        @Override
++        public void onFrameDraw(long frame) {
++            mCommitted = -1;
++        }
++
++        @Override
++        public HardwareRenderer.FrameCommitCallback onFrameDraw(int result, long frame) {
++            if (result == HardwareRenderer.SYNC_OK) return this;
++            mCommitted = -1;
++            return null;
++        }
++
++        @Override
++        public void onFrameCommit(boolean didProduceBuffer) {
++            mCommitted = didProduceBuffer ? SystemClock.uptimeNanos() : -1;
++        }
++
++        boolean delivered(long previousVsync, long elapsed) {
++            // This is a successful producer swap, not the display present fence.
++            final long committed = mCommitted;
++            return mVsync == previousVsync && committed > mVsync && committed <= mDeadline
++                    && committed - mVsync <= elapsed;
++        }
++    }
++
+     private static class BufferStuffingState {
+@@ -249,2 +348,175 @@ public final class Choreographer {
+
++        // Only the pending pair crosses threads. Mixed or invalid reports discard the tick.
++        private static final ReleaseProbe OTHER_RELEASE = new ReleaseProbe();
++        private volatile ReleaseProbe mPendingRelease;
++        private long mPendingWaitNanos, mWaitNanos;
++        private ReleaseProbe mLastReleaseSource, mRecoverySource;
++        private int mWeakMask, mPeakMask, mConsecutiveWaits, mRetryDraws;
++        private int mClearDraws, mDrawsSinceDelay;
++        private boolean mShortWaitRecovery, mCleanBurst, mRearmed, mExtraUsed;
++
++        private synchronized void publishRelease(ReleaseProbe source, long duration, long interval) {
++            if (source == null || duration <= 0 || !is60Hz(interval)
++                    || (mPendingRelease != null && mPendingRelease != source)) {
++                mPendingRelease = OTHER_RELEASE;
++            } else {
++                mPendingWaitNanos = mPendingRelease == null ? duration
++                        : Math.max(mPendingWaitNanos, duration);
++                mPendingRelease = source;
 +            }
-+            mConsecutiveWaits = source == mLastReleaseSource ? mConsecutiveWaits + 1 : 1;
-+            mLastReleaseSource = source;
-+            if (mConsecutiveWaits == 4) {
-+                clearWaits();
-+                // Request the existing one-frame catch-up only before recovery.
-+                // A concurrent long release wait keeps the stock recovery path.
-+                if (isStuffed.compareAndSet(false, true)) {
-+                    mShortWaitRecovery = true;
-+                    mRecoverySource = source;
-+                    Trace.instant(Trace.TRACE_TAG_VIEW, "Repeated buffer release waits");
-+                }
-+            }
++        }
++
++        private synchronized ReleaseProbe consumeRelease() {
++            final ReleaseProbe source = mPendingRelease;
++            mWaitNanos = source == null || source == OTHER_RELEASE ? 0 : mPendingWaitNanos;
++            mPendingRelease = null;
++            return source;
 +        }
 +
 +        private void clearWaits() {
 +            mLastReleaseSource = null;
-+            mConsecutiveWaits = 0;
++            mWeakMask = mPeakMask = mConsecutiveWaits = mRetryDraws = 0;
++        }
++
++        private void breakStreak() {
++            clearWaits();
++            mClearDraws = 0;
++            mCleanBurst = false;
++        }
++
++        private void clearSourceWaits(ReleaseProbe source) {
++            if (source == mPendingRelease) mPendingRelease = null;
++            if (source == mLastReleaseSource) clearWaits();
++        }
++
++        private synchronized void removeSource(ReleaseProbe source) {
++            clearSourceWaits(source);
++            if (source == mRecoverySource) {
++                mRecoverySource = null;
++                noteDelay();
++            }
++        }
++
++        private synchronized void boundary(ReleaseProbe source, int action) {
++            clearSourceWaits(source);
++            if (source != mRecoverySource) return;
++            // Lift starts a new wait window, preserving the preceding quiet draws.
++            if (action == MotionEvent.ACTION_UP && source.mLiftTime > 0) return;
++            mClearDraws = 0;
++            mRearmed = mCleanBurst = false;
++            if (action == MotionEvent.ACTION_DOWN) mExtraUsed = false;
++        }
++
++        private void noteDelay() {
++            breakStreak();
++            mDrawsSinceDelay = 0;
++            mRearmed = false;
++        }
++
++        static boolean canDelay(long vsync, long now, long interval) {
++            return is60Hz(interval) && now >= vsync && now - vsync < interval / 2;
++        }
++
++        private boolean canRefill(long vsync) {
++            return mRecoverySource != null && (!mShortWaitRecovery || !mRearmed) && mCleanBurst
++                    && !mRecoverySource.mRefillUsed && mRecoverySource.afterLift(vsync);
++        }
++
++        // Evaluate the same thresholds before registration and after consuming the draw.
++        private boolean ready(long vsync, long interval, int ahead) {
++            if (!isRecovering) return mConsecutiveWaits + ahead >= 4;
++            if (mExtraUsed || accumulatedDelayNanos + interval > MAX_BUFFER_STUFFING_DELAY_NS) {
++                return false;
++            }
++            final boolean refill = canRefill(vsync);
++            if (!mShortWaitRecovery && !refill) return false;
++            final boolean quick = mRearmed || refill;
++            return mConsecutiveWaits + ahead >= (quick ? 4 : 16)
++                    && mDrawsSinceDelay + ahead >= (quick ? 12 : 24);
++        }
++
++        private boolean recordWait(ReleaseProbe source, long interval) {
++            if (source != mLastReleaseSource) {
++                clearWaits();
++                mLastReleaseSource = source;
++            }
++            final boolean strong = mWaitNanos >= interval / 8;
++            mWeakMask = ((mWeakMask << 1) | (strong ? 0 : 1)) & 0xf;
++            mPeakMask = ((mPeakMask << 1) | (mWaitNanos >= interval / 5 ? 1 : 0)) & 0xf;
++            if (Integer.bitCount(mWeakMask) > 1) {
++                clearWaits();
++                return false;
++            }
++            if (mConsecutiveWaits < 16) mConsecutiveWaits++;
++            return strong && mPeakMask != 0;
++        }
++
++        private boolean checkReleaseWaits(long vsync, long interval, long elapsed,
++                boolean scheduled, boolean multi) {
++            final ReleaseProbe source = consumeRelease();
++            if (multi && isStuffed.get()) mShortWaitRecovery = false;
++            if (isRecovering && !mShortWaitRecovery && mRecoverySource != null
++                    && !mRecoverySource.dragging(vsync, interval)
++                    && !mRecoverySource.afterLift(vsync)) {
++                mRecoverySource = null;
++                noteDelay();
++            }
++            final ReleaseProbe root = isRecovering && mRecoverySource != null
++                    ? mRecoverySource : source;
++            if (!scheduled || elapsed < interval / 2 || elapsed > interval + interval / 2
++                    || root == null || root == OTHER_RELEASE || root.mDrawVsync != vsync
++                    || vsync < root.mBlockedUntil || (source != null && source != root)
++                    || (isStuffed.get() && !mShortWaitRecovery)) {
++                breakStreak();
++                return false;
++            }
++            root.mDrawVsync = 0;
++            if (isRecovering) {
++                // Stock recovery can follow a moving root for a post-lift refill only.
++                if (mRecoverySource == null) {
++                    if (root.dragging(vsync, interval) || root.afterLift(vsync)) {
++                        mRecoverySource = root;
++                    }
++                    return false;
++                }
++                if (mDrawsSinceDelay < 24) mDrawsSinceDelay++;
++                if (source == null) {
++                    clearWaits();
++                    if (mClearDraws < 8) mClearDraws++;
++                    if (mClearDraws >= 3) mCleanBurst = true;
++                    if (mClearDraws == 8) {
++                        mRearmed = true;
++                        mExtraUsed = false;
++                    }
++                    return false;
++                }
++                mClearDraws = 0;
++            }
++            if (!recordWait(source, interval)) return false;
++            final boolean early = !isRecovering && mConsecutiveWaits == 2
++                    && (mPeakMask & 0x2) != 0 && root.dragging(vsync, interval);
++            if (!early && !ready(vsync, interval, 0)) return false;
++            final boolean refill = isRecovering && canRefill(vsync);
++            final long budget = early || refill ? Math.min(elapsed, interval - interval / 6) : elapsed;
++            if (!root.delivered(vsync, budget)) {
++                // The early observation is independent of the three ordinary candidate draws.
++                if (!early && ++mRetryDraws == 3) clearWaits();
++                return false;
++            }
++            if (!isRecovering) {
++                if (isStuffed.compareAndSet(false, true)) {
++                    mShortWaitRecovery = true;
++                    mRecoverySource = root;
++                    Trace.instant(Trace.TRACE_TAG_VIEW, early
++                            ? "Drag buffer release waits" : "Repeated buffer release waits");
++                }
++                return false;
++            }
++            mExtraUsed = refill || !mRearmed;
++            if (refill) root.mRefillUsed = true;
++            Trace.instant(Trace.TRACE_TAG_VIEW, refill ? "Fling refill buffer release waits"
++                    : mRearmed ? "Recurrent buffer release waits" : "Sustained buffer release waits");
++            return true;
 +        }
 +
          // Whether buffer stuffing recovery has begun. Recovery can only end
-         // when events are idle.
-         public boolean isRecovering = false;
-@@ -269,6 +384,11 @@ public final class Choreographer {
-          */
-         public void reset() {
+@@ -271,2 +543,7 @@ public final class Choreographer {
              isStuffed.set(false);
-+            mPendingRelease.set(null);
++            consumeRelease();
 +            noteDelay();
 +            mRecoverySource = null;
 +            mExtraUsed = false;
 +            mShortWaitRecovery = false;
              isRecovering = false;
-             numberWaitsForNextVsync = 0;
-             accumulatedDelayNanos = 0;
-@@ -288,9 +408,25 @@ public final class Choreographer {
-      * @hide
-      */
+@@ -290,4 +567,45 @@ public final class Choreographer {
      public void onWaitForBufferRelease(long durationNanos) {
 -        if (durationNanos > mLastFrameIntervalNanos / 2) {
+-            mBufferStuffingState.isStuffed.set(true);
 +        onWaitForBufferRelease(durationNanos, null);
 +    }
 +
-+    void onWaitForBufferRelease(long durationNanos, Object source) {
++    void onWaitForBufferRelease(long durationNanos, ReleaseProbe source) {
 +        final long interval = mLastFrameIntervalNanos;
-+        if (durationNanos > interval / 2) {
-             mBufferStuffingState.isStuffed.set(true);
-         }
-+        if (source != null && interval >= 16_000_000L && interval <= 17_000_000L
-+                && durationNanos >= interval / 6) {
-+            mBufferStuffingState.mPendingRelease.set(source);
-+            return;
-+        }
-+        // Even a brief wait disqualifies this frame from the clean-draw streak.
-+        mBufferStuffingState.mPendingRelease.compareAndSet(null, BufferStuffingState.OTHER_RELEASE);
++        if (durationNanos > interval / 2) mBufferStuffingState.isStuffed.set(true);
++        mBufferStuffingState.publishRelease(source, durationNanos, interval);
 +    }
 +
-+    void noteRootDraw(Object source) {
-+        mBufferStuffingState.noteRootDraw(source);
-     }
-
-     /**
-@@ -990,13 +1126,30 @@ public final class Choreographer {
-     // Returns an enum for the recovery action that should be taken in doFrame().
-     BufferStuffingState.RecoveryAction updateBufferStuffingState(long frameTimeNanos,
++    boolean beginReleaseProbe(ReleaseProbe source) {
++        final BufferStuffingState state = mBufferStuffingState;
++        final long vsync = mLastNoOffsetFrameTimeNanos;
++        final long interval = mLastFrameIntervalNanos;
++        if (source == null || source != state.mLastReleaseSource || mFPSDivisor != 1
++                || vsync < source.mBlockedUntil) return false;
++        final boolean early = !state.isRecovering && state.mConsecutiveWaits == 1
++                && state.mPeakMask != 0 && vsync >= source.mNextEarlyProbe
++                && source.dragging(vsync, interval);
++        if (!early && !state.ready(vsync, interval, 1)) return false;
++        final long deadline = getFrameDeadline();
++        if (!ReleaseProbe.hasCommitBudget(vsync, deadline, interval, SystemClock.uptimeNanos())
++                || !source.begin(vsync, deadline, interval)) return false;
++        if (early) source.mNextEarlyProbe = vsync + 8 * interval;
++        return true;
++    }
++
++    void onReleaseSourceChanged(ReleaseProbe source) {
++        source.invalidate();
++        mBufferStuffingState.removeSource(source);
++    }
++
++    void onDragBoundary(ReleaseProbe source, int action) {
++        mBufferStuffingState.boundary(source, action);
++    }
++
++    void noteRootDraw(ReleaseProbe source, long drawStartNanos) {
++        if (source == null) return;
++        final long interval = mLastFrameIntervalNanos;
++        source.mDrawVsync = mLastNoOffsetFrameTimeNanos;
++        if (is60Hz(interval) && drawStartNanos - source.mDrawVsync >= interval
++                && (source.mFingerDown || source.afterLift(source.mDrawVsync))) {
++            source.mBlockedUntil = drawStartNanos + interval;
++            mBufferStuffingState.boundary(source, MotionEvent.ACTION_CANCEL);
+         }
+@@ -992,9 +1310,23 @@ public final class Choreographer {
              DisplayEventReceiver.VsyncEventData vsyncEventData) {
 +        final boolean multi = bufferStuffingMultiRecovery();
++        final BufferStuffingState state = mBufferStuffingState;
 +        boolean repeat = false;
-+        if (mBufferStuffingState.mShortWaitRecovery
-+                || mBufferStuffingState.mConsecutiveWaits != 0
-+                || mBufferStuffingState.mPendingRelease.get() != null) {
++        if (state.mRecoverySource != null || state.mLastReleaseSource != null
++                || state.mPendingRelease != null) {
 +            synchronized (mLock) {
-+                final long elapsed = frameTimeNanos - mLastNoOffsetFrameTimeNanos;
-+                final boolean scheduled = mFrameScheduled && mFPSDivisor == 1;
-+                if (mBufferStuffingState.mShortWaitRecovery && mBufferStuffingState.isRecovering) {
-+                    repeat = mBufferStuffingState.checkRecurringWaits(
-+                            vsyncEventData.frameInterval, elapsed, scheduled, multi);
-+                } else {
-+                    mBufferStuffingState.checkReleaseWaits(
-+                            vsyncEventData.frameInterval, elapsed, scheduled);
-+                }
++                final long interval = vsyncEventData.frameInterval;
++                final boolean scheduled = mFrameScheduled && mFPSDivisor == 1
++                        && BufferStuffingState.canDelay(frameTimeNanos,
++                                SystemClock.uptimeNanos(), interval);
++                repeat = state.checkReleaseWaits(mLastNoOffsetFrameTimeNanos, interval,
++                        frameTimeNanos - mLastNoOffsetFrameTimeNanos, scheduled, multi);
 +            }
 +        }
          // Multi-recovery allows the app to recover from stuffing multiple times within
@@ -210,117 +370,103 @@ index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..0b1e21055745f45a1a25e677cc84429e
 -            if (mBufferStuffingState.isStuffed.getAndSet(false)) {
 +            if (mBufferStuffingState.isStuffed.getAndSet(false) || repeat) {
                  // The start of recovery
-                 if (!mBufferStuffingState.isRecovering) {
-                     if (Trace.isTagEnabled(Trace.TRACE_TAG_VIEW)) {
-@@ -1079,6 +1232,7 @@ public final class Choreographer {
-         // or buffer stuffing recovery. Reported for jank tracking.
-         final long intendedFrameTimeNanos = frameTimeNanos;
+@@ -1081,2 +1413,3 @@ public final class Choreographer {
          long offsetFrameTimeNanos = frameTimeNanos;
 +        long inputVsyncNanos = frameTimeNanos;
          boolean resynced = false;
-
-         // Evaluate if buffer stuffing recovery needs to start or end, and
-@@ -1097,6 +1251,7 @@ public final class Choreographer {
-                 // Intentional frame delay to help reduce queued buffer count.
-                 mBufferStuffingState.numberWaitsForNextVsync++;
+@@ -1099,2 +1432,3 @@ public final class Choreographer {
                  mBufferStuffingState.accumulatedDelayNanos += frameIntervalNanos;
 +                mBufferStuffingState.noteDelay();
                  scheduleVsyncLocked();
-                 return;
-             default:
-@@ -1144,6 +1299,8 @@ public final class Choreographer {
-                         }
-                     }
+@@ -1146,2 +1480,4 @@ public final class Choreographer {
                      if (mBufferStuffingState.isRecovering) {
 +                        // Keep the resynced vsync before applying the animation offset.
 +                        inputVsyncNanos = frameTimeNanos;
                          frameTimeNanos -= frameIntervalNanos;
-                         if (DEBUG_JANK) {
-                             Log.d(TAG, "Adjusted animation timeline with a negative offset after"
-@@ -1184,6 +1341,9 @@ public final class Choreographer {
-                         vsyncEventData.preferredFrameTimeline().vsyncId,
-                         vsyncEventData.preferredFrameTimeline().deadline, startNanos,
+@@ -1186,2 +1522,5 @@ public final class Choreographer {
                          vsyncEventData.frameInterval, frameTimeNanos);
 +                mFrameData.setBatchedInputTime(inputVsyncNanos, startNanos, frameIntervalNanos,
-+                        mBufferStuffingState.mShortWaitRecovery
-+                                && mBufferStuffingState.isRecovering && mFPSDivisor == 1);
++                        mBufferStuffingState.isRecovering && mFPSDivisor == 1);
++                mFrameData.mTouchOnlyCutoff = !mBufferStuffingState.mShortWaitRecovery;
                  mFrameScheduled = false;
-                 mLastFrameTimeNanos = frameTimeNanos;
-                 mLastFrameIntervalNanos = frameIntervalNanos;
-@@ -1411,6 +1571,7 @@ public final class Choreographer {
-      */
-     public static class FrameData {
+@@ -1413,2 +1752,4 @@ public final class Choreographer {
          private long mFrameTimeNanos;
 +        private long mBatchedInputTimeNanos;
++        private boolean mTouchOnlyCutoff;
          private FrameTimeline[] mFrameTimelines;
-         private int mPreferredFrameTimelineIndex;
-         private boolean mInCallback = false;
-@@ -1435,6 +1596,19 @@ public final class Choreographer {
-             return mFrameTimeNanos;
-         }
+@@ -1437,2 +1778,15 @@ public final class Choreographer {
 
-+        // Root input batching needs the current cutoff during short-wait recovery.
++        // An animation offset must not hold back a pending finger sample.
 +        // Other callbacks keep using the animation timeline, including its offset.
-+        private void setBatchedInputTime(long vsync, long start, long interval, boolean shortWait) {
-+            mBatchedInputTimeNanos = shortWait && interval >= 16_000_000L
-+                    && interval <= 17_000_000L && vsync <= start && mFrameTimeNanos > 0
-+                    && vsync - mFrameTimeNanos == interval ? vsync : 0;
++        private void setBatchedInputTime(long vsync, long start, long interval, boolean recovering) {
++            mBatchedInputTimeNanos = recovering && is60Hz(interval) && vsync <= start
++                    && mFrameTimeNanos > 0 && vsync - mFrameTimeNanos == interval ? vsync : 0;
 +        }
 +
-+        long getBatchedInputTimeNanos() {
++        long getBatchedInputTimeNanos(ReleaseProbe root) {
 +            checkInCallback();
++            if (mTouchOnlyCutoff && (root == null || !root.mFingerDown)) return mFrameTimeNanos;
 +            return mBatchedInputTimeNanos != 0 ? mBatchedInputTimeNanos : mFrameTimeNanos;
 +        }
 +
          /** The possible frame timelines, sorted chronologically. */
-         @NonNull
-         @SuppressLint("ArrayReturn") // For API consistency and speed.
 diff --git a/core/java/android/view/ViewRootImpl.java b/core/java/android/view/ViewRootImpl.java
-index f4c2999537d4f4c05ed9d089ef66227982e9a897..58302b65a5d42f6019cc03e10bdf4e71f776130b 100644
+index f4c2999537d4f4c05ed9d089ef66227982e9a897..77ae8478154659a4cddf5098afe4c0f7c9c40839 100644
 --- a/core/java/android/view/ViewRootImpl.java
 +++ b/core/java/android/view/ViewRootImpl.java
-@@ -2157,12 +2157,18 @@ public final class ViewRootImpl implements ViewParent,
-         }
-     }
+@@ -2159,8 +2159,20 @@ public final class ViewRootImpl implements ViewParent,
 
-+  private Object mReleaseSource;
++  private Choreographer.ReleaseProbe mReleaseSource;
++  private BLASTBufferQueue mReleaseBbq;
 +
    private void updateRendererSurfaceControlAndBbq(SurfaceControl sc, BLASTBufferQueue bq) {
++      // Relayout can rebind the same queue while a commit probe is outstanding.
++      if (mReleaseSource == null || bq == null || bq != mReleaseBbq) {
++          if (mReleaseSource != null) mChoreographer.onReleaseSourceChanged(mReleaseSource);
++          mReleaseSource = new Choreographer.ReleaseProbe();
++      }
++      mReleaseBbq = bq;
        if (mAttachInfo.mThreadedRenderer == null) { return; }
        mAttachInfo.mThreadedRenderer.setSurfaceControl(sc, bq);
        mAttachInfo.mThreadedRenderer.setCornerRadiiCallback(mHardwareRendererCornerRadiiCallback);
 +      // The callback may outlive a root. Only capture its queue token and choreographer.
-+      final Object releaseSource = new Object();
-+      mReleaseSource = releaseSource;
++      final Choreographer.ReleaseProbe releaseSource = mReleaseSource;
 +      final Choreographer choreographer = mChoreographer;
        mAttachInfo.mThreadedRenderer.setWaitForBufferReleaseCallback(
 -              mChoreographer::onWaitForBufferRelease);
 +              duration -> choreographer.onWaitForBufferRelease(duration, releaseSource));
    }
-
-     @UnsupportedAppUsage
-@@ -6318,6 +6324,7 @@ public final class ViewRootImpl implements ViewParent,
-
+@@ -6319,2 +6331,6 @@ public final class ViewRootImpl implements ViewParent,
                  long timeNs = SystemClock.uptimeNanos();
++                mChoreographer.noteRootDraw(mReleaseSource, timeNs);
++                if (mChoreographer.beginReleaseProbe(mReleaseSource)) {
++                    mAttachInfo.mThreadedRenderer.registerRtFrameCallback(mReleaseSource);
++                }
                  mAttachInfo.mThreadedRenderer.draw(mView, mAttachInfo, this);
-+                mChoreographer.noteRootDraw(mReleaseSource);
-
-                 // Only trigger once per {@link ViewRootImpl} instance.
-                 if (mRenderThreadDrawStartTimeNs == -1) {
-@@ -11523,12 +11530,22 @@ public final class ViewRootImpl implements ViewParent,
-     HardwareRendererObserver mHardwareRendererObserver;
-
+@@ -8782,2 +8798,13 @@ public final class ViewRootImpl implements ViewParent,
+             final int action = event.getAction();
++            if (mReleaseSource != null && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
++                final boolean finger = event.getPointerCount() == 1
++                        && event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER
++                        && (event.getFlags() & MotionEvent.FLAG_CANCELED) == 0;
++                final int touchAction = finger ? action : MotionEvent.ACTION_CANCEL;
++                if (mReleaseSource.touch(touchAction,
++                        event.getY(), mViewConfiguration.getScaledTouchSlop(),
++                        event.getEventTimeNanos())) {
++                    mChoreographer.onDragBoundary(mReleaseSource, touchAction);
++                }
++            }
+             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+@@ -11525,2 +11552,5 @@ public final class ViewRootImpl implements ViewParent,
      final class ConsumeBatchedInputCallback implements Choreographer.VsyncCallback {
 +        // Track the last cutoff per root, including when windows share a Choreographer.
 +        private long mLastBatchTimeNanos = Long.MIN_VALUE;
 +
          @Override
-         public void onVsync(Choreographer.FrameData frameData) {
-             Trace.traceBegin(TRACE_TAG_VIEW, mTag);
-             try {
+@@ -11530,3 +11560,10 @@ public final class ViewRootImpl implements ViewParent,
                  mConsumeBatchedInputScheduled = false;
 -                if (doConsumeBatchedInput(frameData.getFrameTimeNanos())) {
-+                final long cutoff = frameData.getBatchedInputTimeNanos();
++                final long cutoff = frameData.getBatchedInputTimeNanos(mReleaseSource);
 +                if (cutoff != frameData.getFrameTimeNanos() && cutoff <= mLastBatchTimeNanos) {
 +                    // A late frame may have already consumed this vsync's batch.
 +                    scheduleConsumeBatchedInput();
@@ -329,5 +475,3 @@ index f4c2999537d4f4c05ed9d089ef66227982e9a897..58302b65a5d42f6019cc03e10bdf4e71
 +                mLastBatchTimeNanos = cutoff;
 +                if (doConsumeBatchedInput(cutoff)) {
                      // If we consumed a batch here, we want to go ahead and schedule the
-                     // consumption of batched input events on the next frame. Otherwise, we would
-                     // wait until we have more input events pending and might get starved by other
