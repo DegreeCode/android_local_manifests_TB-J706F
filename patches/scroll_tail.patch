@@ -1,8 +1,8 @@
 diff --git a/services/core/java/com/android/server/wm/SystemGesturesPointerEventListener.java b/services/core/java/com/android/server/wm/SystemGesturesPointerEventListener.java
-index a83e8c7a28bd5db3269675bf823f6a8bb87927d4..922449d043ae2366a02e538e8da2130365a4ec98 100644
+index a83e8c7a28bd5db3269675bf823f6a8bb87927d4..80c0f344601bd206ebfc62e7899a196fa2c53c8f 100644
 --- a/services/core/java/com/android/server/wm/SystemGesturesPointerEventListener.java
 +++ b/services/core/java/com/android/server/wm/SystemGesturesPointerEventListener.java
-@@ -93,4 +93,76 @@ class SystemGesturesPointerEventListener implements PointerEventListener {
+@@ -93,4 +93,83 @@ class SystemGesturesPointerEventListener implements PointerEventListener {
      private long mLastFlingTime;
 
 +    private final ScrollTail mScrollTail = new ScrollTail();
@@ -57,35 +57,42 @@ index a83e8c7a28bd5db3269675bf823f6a8bb87927d4..922449d043ae2366a02e538e8da21303
 +                move(time, y);
 +                return false;
 +            }
-+            final boolean enoughMoves = mMoves >= 3;
++            final int moves = mMoves;
 +            mMoves = -1;
 +            final long age = SystemClock.uptimeMillis() - time;
 +            final long gap = time - mLastTime;
 +            final long span = mLastTime - mPreviousTime;
-+            final float direction = Math.signum(y - mDownY);
++            final double direction = Math.signum((double) y - mDownY);
 +            final float extreme = direction > 0 ? mMaxY : mMinY;
-+            final float progress = (y - mLastY) * direction;
-+            return enoughMoves && age >= 0 && age <= 80
-+                    && gap >= 0 && gap <= 150 && span >= 40 && span <= 150
++            final double prior = ((double) mLastY - mPreviousY) * direction;
++            final double progress = ((double) y - mLastY) * direction;
++            // Keep long dispatch stalls only when a sustained drag continued across the gap.
++            final boolean sustained = gap > 150 && gap <= 250 && moves >= 6
++                    && ((double) mLastY - mDownY) * direction >= 128.0 * density
++                    && prior * 1000.0 >= 850.0 * span * density
++                    && progress >= Math.max(32.0 * density, 0.20 * gap * density)
++                    && progress * span * 5.0 >= prior * gap;
++            return moves >= 3 && age >= 0 && age <= 80
++                    && gap >= 0 && (gap <= 150 || sustained) && span >= 40 && span <= 150
 +                    && density > 0 && Float.isFinite(density)
-+                    && Math.abs(y - mDownY) >= 64 * density
-+                    && (mLastY - mPreviousY) * direction * 1000 >= 600 * span * density
-+                    && (extreme - mLastY) * direction <= 4 * density
-+                    && (extreme - y) * direction <= 4 * density
-+                    && (y - mPenultimateY) * direction > 0
-+                    && (gap < 20 || progress >= Math.max(8 * density, 0.15f * gap * density));
++                    && Math.abs((double) y - mDownY) >= 64.0 * density
++                    && prior * 1000.0 >= 600.0 * span * density
++                    && ((double) extreme - mLastY) * direction <= 4.0 * density
++                    && ((double) extreme - y) * direction <= 4.0 * density
++                    && ((double) y - mPenultimateY) * direction > 0
++                    && (gap < 20 || progress >= Math.max(8.0 * density, 0.15 * gap * density));
 +        }
 +    }
 +
      SystemGesturesPointerEventListener(Context context, Handler handler, Callbacks callbacks) {
          mContext = checkNull("context", context);
-@@ -108,4 +180,5 @@ class SystemGesturesPointerEventListener implements PointerEventListener {
+@@ -108,4 +187,5 @@ class SystemGesturesPointerEventListener implements PointerEventListener {
      void onConfigurationChanged() {
          final Resources r = mContext.getResources();
 +        mDensity = r.getDisplayMetrics().density;
          final int startThreshold = r.getDimensionPixelSize(
                  com.android.internal.R.dimen.system_gestures_start_threshold);
-@@ -179,5 +252,12 @@ class SystemGesturesPointerEventListener implements PointerEventListener {
+@@ -179,5 +259,12 @@ class SystemGesturesPointerEventListener implements PointerEventListener {
      public void onPointerEvent(MotionEvent event) {
          if (mGestureDetector != null && event.isTouchEvent()) {
 +            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) mFlingReported = false;
@@ -98,7 +105,7 @@ index a83e8c7a28bd5db3269675bf823f6a8bb87927d4..922449d043ae2366a02e538e8da21303
 +            }
          }
          switch (event.getActionMasked()) {
-@@ -448,4 +528,5 @@ class SystemGesturesPointerEventListener implements PointerEventListener {
+@@ -448,4 +535,5 @@ class SystemGesturesPointerEventListener implements PointerEventListener {
              }
              mLastFlingTime = now;
 +            mFlingReported = duration > 0;

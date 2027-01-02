@@ -86,6 +86,12 @@ class Listener {
         for (int t = 20; t <= 60; t += 20) h.send(MOVE, t, t * 2);
         return h;
     }
+    static Listener sustainedDrag(int sign, int moves) {
+        Listener h = new Listener(1);
+        h.send(DOWN, 0, 0);
+        for (int i = 1; i <= moves; i++) h.send(MOVE, i * 20, sign * i * 40);
+        return h;
+    }
     static void tail(int gap, float advance, int expected) {
         Listener h = drag(1);
         h.send(UP, 60 + gap, 120 + advance);
@@ -201,9 +207,82 @@ class Listener {
         h.send(UP, 70, 120);
         h.expect(0);
     }
+    static void sustained() {
+        int[][] accepted = {{151, 70}, {200, 90}, {250, 110}};
+        for (int sign : new int[]{-1, 1}) {
+            for (int[] c : accepted) {
+                Listener h = sustainedDrag(sign, 6);
+                h.send(UP, 120 + c[0], sign * (240 + c[1]));
+                h.expect(1);
+            }
+            Listener h = sustainedDrag(sign, 6);
+            h.send(UP, 371, sign * 440);
+            h.expect(0);
+            h = sustainedDrag(sign, 5);
+            h.send(UP, 300, sign * 300);
+            h.expect(0);
+            h = new Listener(1);
+            h.send(DOWN, 0, 0);
+            int elapsed = 0;
+            for (float y : new float[]{10, 20, 30, 40, 60, 120}) {
+                elapsed += 20;
+                h.send(MOVE, elapsed, sign * y);
+            }
+            h.send(UP, 320, sign * 220);
+            h.expect(0);
+            h = new Listener(1);
+            h.send(DOWN, 0, 0);
+            int t = 0;
+            for (float y : new float[]{40, 80, 160, 200, 213, 226}) {
+                t += 20;
+                h.send(MOVE, t, sign * y);
+            }
+            h.send(UP, 320, sign * 326);
+            h.expect(0);
+            h = sustainedDrag(sign, 6);
+            h.send(UP, 320, sign * 260);
+            h.expect(0);
+            h = sustainedDrag(sign, 6);
+            h.send(MOVE, 140, sign * 240);
+            h.send(UP, 340, sign * 240);
+            h.expect(0);
+            h = sustainedDrag(sign, 6);
+            h.send(UP, 320, sign * 220);
+            h.expect(0);
+            h = sustainedDrag(sign, 6);
+            h.send(UP, 320, -sign * 100);
+            h.expect(0);
+            h = sustainedDrag(sign, 6);
+            pointers = 2;
+            h.send(MOVE, 140, sign * 260);
+            pointers = 1;
+            h.send(UP, 340, sign * 360);
+            h.expect(0);
+            h = sustainedDrag(sign, 6);
+            h.age = 81;
+            h.send(UP, 320, sign * 330);
+            h.age = 0;
+            h.expect(0);
+            h = new Listener(1);
+            h.send(DOWN, 0, 0);
+            for (int i = 1; i <= 6; i++) h.send(MOVE, i * 20, sign * i * 1e37f);
+            h.send(UP, 320, sign * 7e37f);
+            h.expect(0);
+            for (boolean accept : new boolean[]{false, true}) {
+                h = new Listener(1);
+                float low = sign * (accept ? -2.3e38f : -3.3e38f);
+                h.send(DOWN, 0, sign * -2.0e38f);
+                for (int i = 1; i <= 5; i++) h.send(MOVE, i * 20, low);
+                h.send(MOVE, 120, sign * -1.0e37f);
+                h.send(UP, 370, sign * 3.4e38f);
+                h.expect(accept ? 1 : 0);
+            }
+        }
+    }
     public static void main(String[] args) {
         motion();
         guards();
+        sustained();
         incomplete();
     }
 }

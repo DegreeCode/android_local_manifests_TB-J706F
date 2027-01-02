@@ -1,5 +1,5 @@
 diff --git a/core/java/android/view/Choreographer.java b/core/java/android/view/Choreographer.java
-index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..c9f1a71193933b7d720d521f122cb1a5c6d063e7 100644
+index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..7a2629c389f170b69c7abbb0bdb01ccaab62d3b0 100644
 --- a/core/java/android/view/Choreographer.java
 +++ b/core/java/android/view/Choreographer.java
 @@ -29,2 +29,3 @@ import android.compat.annotation.UnsupportedAppUsage;
@@ -112,7 +112,7 @@ index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..c9f1a71193933b7d720d521f122cb1a5
 +    }
 +
      private static class BufferStuffingState {
-@@ -249,2 +348,175 @@ public final class Choreographer {
+@@ -249,2 +348,189 @@ public final class Choreographer {
 
 +        // Only the pending pair crosses threads. Mixed or invalid reports discard the tick.
 +        private static final ReleaseProbe OTHER_RELEASE = new ReleaseProbe();
@@ -161,6 +161,7 @@ index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..c9f1a71193933b7d720d521f122cb1a5
 +            clearSourceWaits(source);
 +            if (source == mRecoverySource) {
 +                mRecoverySource = null;
++                mExtraUsed = false;
 +                noteDelay();
 +            }
 +        }
@@ -185,21 +186,29 @@ index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..c9f1a71193933b7d720d521f122cb1a5
 +            return is60Hz(interval) && now >= vsync && now - vsync < interval / 2;
 +        }
 +
-+        private boolean canRefill(long vsync) {
++        private boolean canRefill(long at) {
 +            return mRecoverySource != null && (!mShortWaitRecovery || !mRearmed) && mCleanBurst
-+                    && !mRecoverySource.mRefillUsed && mRecoverySource.afterLift(vsync);
++                    && !mRecoverySource.mRefillUsed && mRecoverySource.afterLift(at);
++        }
++
++        private boolean dragRetry(long at, long interval, int ahead) {
++            // Registration sees only the three waits that will survive the next shift.
++            return mShortWaitRecovery && !mRearmed && mRecoverySource != null
++                    && mRecoverySource.dragging(at, interval) && (mWeakMask & (0xf >>> ahead)) == 0;
 +        }
 +
 +        // Evaluate the same thresholds before registration and after consuming the draw.
-+        private boolean ready(long vsync, long interval, int ahead) {
++        private boolean ready(long at, long interval, int ahead) {
 +            if (!isRecovering) return mConsecutiveWaits + ahead >= 4;
-+            if (mExtraUsed || accumulatedDelayNanos + interval > MAX_BUFFER_STUFFING_DELAY_NS) {
++            if (mExtraUsed || accumulatedDelayNanos + interval > MAX_BUFFER_STUFFING_DELAY_NS
++                    || mRecoverySource == null
++                    || (!mRecoverySource.dragging(at, interval) && !mRecoverySource.afterLift(at))) {
 +                return false;
 +            }
-+            final boolean refill = canRefill(vsync);
++            final boolean refill = canRefill(at);
 +            if (!mShortWaitRecovery && !refill) return false;
 +            final boolean quick = mRearmed || refill;
-+            return mConsecutiveWaits + ahead >= (quick ? 4 : 16)
++            return mConsecutiveWaits + ahead >= (quick || dragRetry(at, interval, ahead) ? 4 : 16)
 +                    && mDrawsSinceDelay + ahead >= (quick ? 12 : 24);
 +        }
 +
@@ -222,10 +231,11 @@ index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..c9f1a71193933b7d720d521f122cb1a5
 +        private boolean checkReleaseWaits(long vsync, long interval, long elapsed,
 +                boolean scheduled, boolean multi) {
 +            final ReleaseProbe source = consumeRelease();
++            final long at = elapsed > 0 ? vsync + elapsed : vsync; // Touch events can arrive after the probed draw.
 +            if (multi && isStuffed.get()) mShortWaitRecovery = false;
 +            if (isRecovering && !mShortWaitRecovery && mRecoverySource != null
-+                    && !mRecoverySource.dragging(vsync, interval)
-+                    && !mRecoverySource.afterLift(vsync)) {
++                    && !mRecoverySource.dragging(at, interval)
++                    && !mRecoverySource.afterLift(at)) {
 +                mRecoverySource = null;
 +                noteDelay();
 +            }
@@ -242,7 +252,7 @@ index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..c9f1a71193933b7d720d521f122cb1a5
 +            if (isRecovering) {
 +                // Stock recovery can follow a moving root for a post-lift refill only.
 +                if (mRecoverySource == null) {
-+                    if (root.dragging(vsync, interval) || root.afterLift(vsync)) {
++                    if (root.dragging(at, interval) || root.afterLift(at)) {
 +                        mRecoverySource = root;
 +                    }
 +                    return false;
@@ -262,10 +272,13 @@ index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..c9f1a71193933b7d720d521f122cb1a5
 +            }
 +            if (!recordWait(source, interval)) return false;
 +            final boolean early = !isRecovering && mConsecutiveWaits == 2
-+                    && (mPeakMask & 0x2) != 0 && root.dragging(vsync, interval);
-+            if (!early && !ready(vsync, interval, 0)) return false;
-+            final boolean refill = isRecovering && canRefill(vsync);
-+            final long budget = early || refill ? Math.min(elapsed, interval - interval / 6) : elapsed;
++                    && (mPeakMask & 0x2) != 0 && root.dragging(at, interval);
++            if (!early && !ready(at, interval, 0)) return false;
++            final boolean refill = isRecovering && canRefill(at);
++            final boolean carry = isRecovering && mConsecutiveWaits < 16
++                    && dragRetry(at, interval, 0);
++            final long budget = early || refill || carry
++                    ? Math.min(elapsed, interval - interval / 6) : elapsed;
 +            if (!root.delivered(vsync, budget)) {
 +                // The early observation is independent of the three ordinary candidate draws.
 +                if (!early && ++mRetryDraws == 3) clearWaits();
@@ -283,12 +296,13 @@ index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..c9f1a71193933b7d720d521f122cb1a5
 +            mExtraUsed = refill || !mRearmed;
 +            if (refill) root.mRefillUsed = true;
 +            Trace.instant(Trace.TRACE_TAG_VIEW, refill ? "Fling refill buffer release waits"
-+                    : mRearmed ? "Recurrent buffer release waits" : "Sustained buffer release waits");
++                    : mRearmed ? "Recurrent buffer release waits"
++                    : carry ? "Drag buffer release waits" : "Sustained buffer release waits");
 +            return true;
 +        }
 +
          // Whether buffer stuffing recovery has begun. Recovery can only end
-@@ -271,2 +543,7 @@ public final class Choreographer {
+@@ -271,2 +557,7 @@ public final class Choreographer {
              isStuffed.set(false);
 +            consumeRelease();
 +            noteDelay();
@@ -296,7 +310,7 @@ index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..c9f1a71193933b7d720d521f122cb1a5
 +            mExtraUsed = false;
 +            mShortWaitRecovery = false;
              isRecovering = false;
-@@ -290,4 +567,45 @@ public final class Choreographer {
+@@ -290,4 +581,45 @@ public final class Choreographer {
      public void onWaitForBufferRelease(long durationNanos) {
 -        if (durationNanos > mLastFrameIntervalNanos / 2) {
 -            mBufferStuffingState.isStuffed.set(true);
@@ -344,7 +358,7 @@ index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..c9f1a71193933b7d720d521f122cb1a5
 +            source.mBlockedUntil = drawStartNanos + interval;
 +            mBufferStuffingState.boundary(source, MotionEvent.ACTION_CANCEL);
          }
-@@ -992,9 +1310,23 @@ public final class Choreographer {
+@@ -992,9 +1324,23 @@ public final class Choreographer {
              DisplayEventReceiver.VsyncEventData vsyncEventData) {
 +        final boolean multi = bufferStuffingMultiRecovery();
 +        final BufferStuffingState state = mBufferStuffingState;
@@ -370,31 +384,31 @@ index fe9f7e7874a7b6fcaa220ed1b67675e9f69154eb..c9f1a71193933b7d720d521f122cb1a5
 -            if (mBufferStuffingState.isStuffed.getAndSet(false)) {
 +            if (mBufferStuffingState.isStuffed.getAndSet(false) || repeat) {
                  // The start of recovery
-@@ -1081,2 +1413,3 @@ public final class Choreographer {
+@@ -1081,2 +1427,3 @@ public final class Choreographer {
          long offsetFrameTimeNanos = frameTimeNanos;
 +        long inputVsyncNanos = frameTimeNanos;
          boolean resynced = false;
-@@ -1099,2 +1432,3 @@ public final class Choreographer {
+@@ -1099,2 +1446,3 @@ public final class Choreographer {
                  mBufferStuffingState.accumulatedDelayNanos += frameIntervalNanos;
 +                mBufferStuffingState.noteDelay();
                  scheduleVsyncLocked();
-@@ -1146,2 +1480,4 @@ public final class Choreographer {
+@@ -1146,2 +1494,4 @@ public final class Choreographer {
                      if (mBufferStuffingState.isRecovering) {
 +                        // Keep the resynced vsync before applying the animation offset.
 +                        inputVsyncNanos = frameTimeNanos;
                          frameTimeNanos -= frameIntervalNanos;
-@@ -1186,2 +1522,5 @@ public final class Choreographer {
+@@ -1186,2 +1536,5 @@ public final class Choreographer {
                          vsyncEventData.frameInterval, frameTimeNanos);
 +                mFrameData.setBatchedInputTime(inputVsyncNanos, startNanos, frameIntervalNanos,
 +                        mBufferStuffingState.isRecovering && mFPSDivisor == 1);
 +                mFrameData.mTouchOnlyCutoff = !mBufferStuffingState.mShortWaitRecovery;
                  mFrameScheduled = false;
-@@ -1413,2 +1752,4 @@ public final class Choreographer {
+@@ -1413,2 +1766,4 @@ public final class Choreographer {
          private long mFrameTimeNanos;
 +        private long mBatchedInputTimeNanos;
 +        private boolean mTouchOnlyCutoff;
          private FrameTimeline[] mFrameTimelines;
-@@ -1437,2 +1778,15 @@ public final class Choreographer {
+@@ -1437,2 +1792,15 @@ public final class Choreographer {
 
 +        // An animation offset must not hold back a pending finger sample.
 +        // Other callbacks keep using the animation timeline, including its offset.
