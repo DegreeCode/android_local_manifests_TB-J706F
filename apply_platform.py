@@ -154,6 +154,7 @@ def main():
             HERE / "patches/settingslib.patch",
             HERE / "patches/brightness.patch",
             HERE / "patches/short_buffer_waits.patch",
+            HERE / "patches/scroll_tail.patch",
             HERE / "patches/adb_discovery.patch",
             HERE / "patches/notifications.patch",
             HERE / "patches/volume_haptics.patch",

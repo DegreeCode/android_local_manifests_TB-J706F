@@ -1,44 +1,38 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Lenovo TB-J706F local manifest
+# Lenovo Tab P11 Pro (`TB-J706F`) — Local Manifest
 
-[J706F.xml](J706F.xml) selects the Wi-Fi device tree, kernel, ART,
-Bluetooth, Connectivity, system/bpf, system/zygote, frameworks/av, frameworks/base,
-hardware/interfaces, hardware/lineage/interfaces,
-CAF SM8150 audio and display, CAF Boot Control, QTI healthd-ext and
-Lineage Recovery for LineageOS 24.0 (Android 17). The remaining platform
-projects follow the base manifest. Vendor files come from a local ROW dump.
+[J706F.xml](J706F.xml) configures a **LineageOS 24.0 (Android 17)** workspace for the Lenovo Tab P11 Pro Wi-Fi (`TB-J706F`), pairing the device tree, Revanta kernel (`4.14.357.revanta.2026.12.32` standalone / `4.14.357-revanta.2026.12.32` ROM release), and required upstream platform revisions.
 
-## Sync
+## Prerequisites
 
-The device and kernel repositories use Git SHA-256. The platform uses
-SHA-1. For the split checkout below use Git 2.47.3 or newer, repo 2.54 or
-newer and Python 3.11 or newer. These are the baseline versions for this
-procedure. [repo 2.54 recognizes 40-character revision IDs](https://github.com/GerritCodeReview/git-repo/blob/v2.54/git_config.py#L43).
-Keep the two SHA-256 repositories under Git control. All three DegreeCode
-repositories must be accessible to the builder.
+- **Git** 2.47.3 or newer (required for SHA-256 repositories)
+- **repo** 2.54 or newer
+- **Python** 3.11 or newer
 
-Start in an empty Android root. Set `MANIFEST_DIR` to the absolute path
-of this local-manifests checkout outside that root. Keep the generated
-XML separate from the original. Do not install both in the same checkout.
+> The platform repositories use Git SHA-1 while the `TB-J706F` device and kernel repositories use Git SHA-256. Keep them in the split sync flow below.
+
+## Sync & Apply Platform Patches
+
+Start in an empty Android build directory with `MANIFEST_DIR` set to the absolute path of this repository (outside the Android root):
 
 ```bash
 set -e
-git --version
-repo version
 repo init -u https://github.com/LineageOS/android.git -b lineage-24.0 --git-lfs
 mkdir -p .repo/local_manifests
+
+# 1. Extract platform overrides for repo (SHA-1) and sync
 python3 -B - "${MANIFEST_DIR:?}/J706F.xml" <<'PY'
-import sys
-import xml.etree.ElementTree as ET
+import sys, xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
 platform = ET.Element("manifest")
 platform.extend(root.findall("extend-project"))
 ET.ElementTree(platform).write(".repo/local_manifests/J706F-platform.xml")
 PY
 repo sync -c -j8
+
+# 2. Clone and check out pinned SHA-256 device and kernel trees
 python3 -B - "$MANIFEST_DIR/J706F.xml" <<'PY'
-import subprocess, sys
-import xml.etree.ElementTree as ET
+import subprocess, sys, xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
 for p in root.findall("project"):
     path = p.get("path")
@@ -46,147 +40,39 @@ for p in root.findall("project"):
     subprocess.run(["git", "clone", "--no-checkout", "-b", "next", url, path], check=True)
     subprocess.run(["git", "-C", path, "checkout", "--detach", p.get("revision")], check=True)
 PY
-```
 
-On later updates regenerate the platform XML, sync the platform and
-check out the corresponding device and kernel commits in clean trees.
-Keep Git metadata for every pinned checkout. Before lunch, inspect and
-apply the platform changes from the Android root.
-
-```bash
+# 3. Preflight check and apply local platform patches
 python3 -B "$MANIFEST_DIR/apply_platform.py"
 python3 -B "$MANIFEST_DIR/apply_platform.py" --apply
 ```
 
-Follow the [device build instructions](https://github.com/DegreeCode/android_device_lenovo_TB-J706F/blob/next/README.md)
-to extract the S630601 ROW vendor files, prepare the toolchain and check
-the images. Repeating the integration on the same source tree is safe.
-See the device README's **GApps installation and OTA preservation** section
-for sideloading initial GApps in Lineage Recovery and preserving them via
-`addon.d` across subsequent TWRP, ADB Sideload, and Android Updater OTAs.
+Continue with the [device tree build guide](https://github.com/DegreeCode/android_device_lenovo_TB-J706F/blob/next/README.md) to extract S630601 ROW vendor files, build the ROM, and install/preserve GApps via `addon.d`.
 
-## Offline verification and export
+## Included Patches (`patches/`)
 
-`J706F.xml` pins the device tree and the kernel sources for
-[`4.14.357.revanta.2026.12.31`](https://github.com/DegreeCode/android_kernel_lenovo_TB-J706F/tree/4.14.357.revanta.2026.12.31).
-The ROM uses Clang 12, XZ ramdisks and 44 signed modules for
-`4.14.357-revanta.2026.12.31`. Build these modules with the ROM kernel.
+`apply_platform.py` validates every preimage in a temporary Git index, applies patches atomically with rollback on failure, and also integrates the kernel-hosted ART userfaultfd GC and Connectivity BPF backports.
 
-Place the device and kernel Git repositories under `$SOURCES` in sibling
-directories named `device` and `kernel`. The required `--base` argument
-takes a flattened LineageOS manifest without the J706F projects. Generate it with
-`repo manifest -r -o "$BASE_MANIFEST"` after syncing the platform. The
-resolved platform commits must match J706F.xml. Validation accepts a base
-with branch references before sync. Use a revision-locked base for export.
+| Category | Patches | Purpose |
+| --- | --- | --- |
+| Display & Scroll | `display.patch`, `short_buffer_waits.patch`, `scroll_tail.patch`, `brightness.patch` | HWC UBWC alignment usage bits, 60 Hz short-wait buffer-stuffing recovery with unshifted batched input, delayed-UP fling fallback (360 ms hint), linear brightness control |
+| Power & Network | `interaction_placement.patch`, `adb_discovery.patch`, `network_refresh.patch`, `gauge.patch` | 720 ms `INTERACTION_PLACEMENT` Power HAL hint, screen-off ADB multicast lock release, Settings Wi-Fi pane refresh fix, external BQ27541 fuel gauge & USB presence reporting |
+| Audio & Media | `audio.patch`, `dms_foundation.patch`, `bluetooth.patch` | Quad CS35L41 DSP `CH_BAL` 4-way speaker rotation, legacy LP64 Stagefright `AHandler` compatibility for ROW Dolby service, Bluetooth HFP/SCO relay diagnostics |
+| Sensors & System | `sensors.patch`, `axes.patch`, `bootctrl.patch`, `recovery.patch`, `zygote.patch` | HIDL 2.1 Multi-HAL sensor binding, landscape SSC sensor axis mapping, CAF Boot Control service startup, Lineage Recovery F2FS/metadata map, Zygote capability drop |
+| Settings & UI | `revanta_settings.patch`, `settingslib.patch`, `notifications.patch`, `statusbar_tint.patch`, `volume_steps.patch`, `volume_haptics.patch`, `launcher_haptics.patch` | Device settings categories, off-UI-thread Wi-Fi MAC lookup, tablet status bar & notification layout, configurable volume steps, haptic cleanup |
 
-```bash
-python3 -B "$MANIFEST_DIR/prepare.py" --source-root "$SOURCES" --base "$BASE_MANIFEST" --export "$EXPORT"
-(cd "$EXPORT" && sha256sum -c SHA256SUMS)
-```
+## Offline Verification & Export
 
-Omit `--export` to validate only. Archives use committed Git objects and
-omit Git metadata. Source integration needs the synced checkouts.
+- **Host unit tests:** `python3 -B -m unittest discover -v` (runs Java and Kotlin patch tests automatically when `java`, `javac`, and `kotlinc` are on `PATH`).
+- **Source archive export:** Validate or export committed `device` and `kernel` archives against a flattened LineageOS manifest (`repo manifest -r -o "$BASE_MANIFEST"`):
+  ```bash
+  python3 -B "$MANIFEST_DIR/prepare.py" --source-root "$SOURCES" --base "$BASE_MANIFEST" --export "$EXPORT"
+  (cd "$EXPORT" && sha256sum -c SHA256SUMS)
+  ```
+- **Standalone patch bundle:** Export unified Git diffs and `series.json` outside the Android root with:
+  ```bash
+  python3 -B "$MANIFEST_DIR/apply_platform.py" --root "$ANDROID_BUILD_TOP" --bundle "$BUNDLE"
+  ```
 
-Maintain commit IDs only in `J706F.xml`. After changing a revision, verify
-the pinned pair and run the platform preflight against a synced checkout.
-The export reads committed files, so it excludes local device changes.
+## License
 
-## Local patches and fork preparation
-
-No forks are required for a local build. Run the two commands above from
-the Android root after syncing. The applied changes stay in the affected
-working trees, so review their local diffs before the next sync. Recheck
-the sources after changing any pinned revision.
-
-An optional patch bundle contains Git diffs, verification metadata
-and documentation. A normal build reads the source patches directly.
-Keep this archive separate from Android OTA packages.
-
-The current manifest uses upstream LineageOS commits. The pinned kernel
-supplies the ART and Connectivity patches under `scripts/tb-j706f/lineage24`.
-The device-specific `short_buffer_waits.patch` uses the existing
-Choreographer recovery path for repeated release waits at 60 Hz. Verify
-the trace marker `Repeated buffer release waits` together with FrameTimeline
-when testing the two-pane Settings screen. A long dequeue by itself does
-not establish that a release callback fired.
-
-During this recovery only, scheduled batched input uses the current accepted
-vsync. The animation clock keeps the one-frame offset. Check drag cadence
-separately from fling cadence and confirm that the buffer queue stays short.
-When a window draws eight times without a release wait, four new qualifying
-waits from the same window can trigger another recovery. If the queue stays
-blocked, sixteen consecutive waits can trigger one extra attempt. The two
-paths require at least 24 draws since the last recovery and respect the
-100 ms cumulative delay limit. Check the `Recurrent buffer release waits`
-and `Sustained buffer release waits` trace events against actual presentation
-times. A request to recover does not prove that the queue drained.
-
-The Lineage power HAL starts a separate hint for longer interactions.
-It retains the top-app scheduling preference and lower frequency limits
-for rendering and composition after the initial boost. Check the 720 ms
-total cap and verify that taps still use only the short hint.
-
-In the network pane, `network_refresh.patch` keeps the Wi-Fi trackers alive
-across consecutive validated Wi-Fi capability callbacks. Settings compares
-the final summary and icon before updating the row. Check that switching
-networks, losing validation, and reconnecting still refresh the displayed
-state. Compare both panes' frame statistics when scrolling the left list.
-
-The ADB discovery patch releases the communication service's multicast lock
-when only the TLS connect service is registered, a Wi-Fi client is connected,
-and the display is non-interactive. Waking the display or disconnecting the last
-client restores discovery. Another host may have to wait to discover the tablet
-automatically during this interval. Pairing uses its own lock. Verify the active
-connection, discovery after disconnect, and suspend wake counts on the same LAN.
-
-This repository supplies Bluetooth, audio, display, Boot Control, recovery, sensors, Settings, SettingsLib and zygote patches in
-[patches/](patches/). The Bluetooth patch adds `RevantaRelay` debug events for
-SCO setup and teardown. It counts established links and distinguishes separate
-peers without logging their addresses or connection handles. It leaves packet
-routing unchanged. The audio patch programs the quad-speaker DSP
-`CH_BAL` balance controls directly for all four AOSP surface rotations on
-orientation changes and speaker activation, keeping ASPRX slot positions
-fixed and ADM channel swap disabled. The SettingsLib change moves the factory Wi-Fi address query
-off the About tablet UI thread while preserving the tap-to-reveal behavior.
-The sensors patch associates the HIDL 2.1 interface with the existing Multi-HAL
-service so init can handle requests from hwservicemanager. The axes patch
-maps the SSC sensor frame to the landscape display. The brightness patch
-uses a linear control and disables drag haptics in SystemUI. The gauge
-patch selects the external fuel gauge for capacity reporting and lets
-the normal Health HAL publish debounced USB presence for the device's
-charger policy. The audio patch verifies all four speaker controls.
-Use clean pinned audio and healthd-ext trees when replacing the earlier
-patches. Preflight rejects the old patched files as local changes.
-
-The DMS patch builds a separate LP64 Stagefright foundation library with
-the Android 11 handler layout expected by the S630601 Dolby service.
-The regular platform and vendor builds retain the Android 17 layout.
-Regenerate the device's vendor tree with the updated extractor before
-building. An old extraction still loads the incompatible library.
-
-These patches are specific to this tablet.
-Keep the kernel kit and kernel build configuration
-clean. The preflight uses a temporary Git index and object directory.
-`--apply` leaves the actual indexes untouched. If a later check fails,
-the tool reverses the changes made by that invocation.
-
-To prepare standalone Git patches locally, use a new output directory
-outside the Android root. No GitHub repository or commit is created.
-
-```bash
-python3 -B "$MANIFEST_DIR/apply_platform.py" --root "$ANDROID_BUILD_TOP" --bundle "$BUNDLE"
-```
-
-`series.json` records each checkout path, base commit, patch hash and
-expected Git tree ID. In a disposable checkout of the corresponding base,
-use `git apply --check` and `git apply --index` with the named patch.
-Compare `git write-tree` with the recorded tree before creating a commit.
-The tree ID cannot be used as a manifest revision.
-
-If the forks are published later, verify each branch tip against its
-expected tree. Replace each affected `extend-project` with a path-scoped
-`remove-project` and a `project` pointing to the fork's actual commit and
-upstream branch. Retain the base groups and other projects sharing the same
-repository name, particularly CAF display. Keep `system/bpf` on LineageOS.
-Update the split checkout generation and validation for the new projects
-and test a clean sync before retiring the local patch step.
+Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for attribution notices.
